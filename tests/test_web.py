@@ -172,3 +172,22 @@ def test_full_pipeline_accepts_model_paths_and_serves_only_job_files(
     csv_response = client.get(state["result"]["downloads"]["particles_csv"])  # type: ignore[index]
     assert csv_response.status_code == 200
     assert client.get(f"/api/jobs/{state['job_id']}/files/not-allowed").status_code == 404
+
+
+def test_web_pipeline_uses_selected_detector(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holod3.web.HoloD3Pipeline", FakePipeline)
+    client = create_app(run_root=tmp_path).test_client()
+    response = client.post(
+        "/api/pipeline",
+        json={
+            "acquisition": "data/demo/experimental/acquisition.yaml",
+            "detector": "rfdetr",
+            "rfdetr_weights": "custom/particle.pth",
+        },
+    )
+    assert response.status_code == 202
+    assert wait_for_job(client, response.get_json()["job_id"])["status"] == "complete"
+    config = FakePipeline.configs[-1]
+    assert config.models.rfdetr == "custom/particle.pth"
+    assert config.detection.backend == "rfdetr"
+    assert "yolo" not in config.required_model_fields()

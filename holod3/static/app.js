@@ -3,6 +3,18 @@ const detectStatus = document.querySelector("#detect-status");
 const detectResult = document.querySelector("#detect-result");
 const annotatedImage = document.querySelector("#annotated-image");
 const detectionJson = document.querySelector("#detection-json");
+const detector = document.querySelector("#detector");
+
+function selectCheckpoint() {
+  for (const label of document.querySelectorAll("[data-backend]")) {
+    const inactive = label.dataset.backend !== detector.value;
+    label.classList.toggle("hidden", inactive);
+    label.querySelector("input").disabled = inactive;
+  }
+}
+
+detector.addEventListener("change", selectCheckpoint);
+selectCheckpoint();
 
 async function responsePayload(response) {
   const text = await response.text();
@@ -15,9 +27,11 @@ async function responsePayload(response) {
 
 detectForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  detectStatus.textContent = "Running the production detector…";
+  const name = detector.selectedOptions[0].textContent;
+  detectStatus.textContent = `Running ${name}…`;
   detectResult.classList.add("hidden");
   const form = new FormData();
+  form.set("detector", detector.value);
   const file = document.querySelector("#image-file").files[0];
   if (file) form.append("image", file);
   else form.append("image_path", document.querySelector("#image-path").value);
@@ -25,7 +39,7 @@ detectForm.addEventListener("submit", async (event) => {
     const response = await fetch("/api/detect", { method: "POST", body: form });
     const payload = await responsePayload(response);
     if (!response.ok) throw new Error(payload.error || "Detection failed.");
-    detectStatus.textContent = `Found ${payload.count} particle detections.`;
+    detectStatus.textContent = `${name} found ${payload.count} particle detections.`;
     annotatedImage.src = `data:image/png;base64,${payload.annotated_png_base64}`;
     detectionJson.textContent = JSON.stringify({ count: payload.count, detections: payload.detections }, null, 2);
     detectResult.classList.remove("hidden");
@@ -74,6 +88,7 @@ pipelineForm.addEventListener("submit", async (event) => {
   pipelineResult.classList.add("hidden");
   pipelineLinks.classList.add("hidden");
   const form = new FormData(pipelineForm);
+  form.set("detector", detector.value);
   for (const name of ["bbox_fallback", "depth_router", "diameter_fallback"]) {
     form.set(name, pipelineForm.elements[name].checked ? "true" : "false");
   }

@@ -23,6 +23,7 @@ if str(REPO_ROOT_FOR_IMPORT) not in sys.path:
 
 from holod3.acquisition import AcquisitionConfig  # noqa: E402
 from holod3.background import prepare_background_holograms  # noqa: E402
+from holod3.config import DETECTOR_WEIGHTS, DetectionConfig
 from holod3.reconstruction import prepare_minip_images  # noqa: E402
 from src.pipeline.runtime import (  # noqa: E402
     DETECTION_DIR,
@@ -74,18 +75,19 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--start-index", type=int, default=None)
     p.add_argument("--end-index", type=int, default=None)
     p.add_argument("--device", default="cuda:0")
-    p.add_argument("--yolo-device", default=None)
-    p.add_argument("--yolo-weights", type=Path, default=Path("models/production/detector.pt"))
+    p.add_argument("--detector", choices=DETECTOR_WEIGHTS, default="yolo")
+    p.add_argument("--detector-device", "--yolo-device", default=None)
+    p.add_argument("--detector-weights", "--yolo-weights", type=Path)
     p.add_argument("--depth-checkpoint", type=Path, default=Path("models/production/depth-primary.pt"))
     p.add_argument("--depth-fallback-checkpoint", type=Path, default=Path("models/production/depth-fallback.pt"))
     p.add_argument("--slice-diam-weights", type=Path, default=Path("models/production/diameter.pt"))
-    p.add_argument("--conf", type=float, default=0.10)
-    p.add_argument("--iou", type=float, default=0.15)
+    p.add_argument("--conf", type=float)
+    p.add_argument("--iou", type=float)
     p.add_argument("--max-det", type=int, default=600)
-    p.add_argument("--contrast-in-max", type=int, default=75)
-    p.add_argument("--yolo-imgsz", type=int, default=1024)
-    p.add_argument("--yolo-batch-size", type=int, default=8)
-    p.add_argument("--yolo-image-load-workers", type=int, default=4)
+    p.add_argument("--contrast-in-max", type=int)
+    p.add_argument("--detector-imgsz", "--yolo-imgsz", type=int, default=1024)
+    p.add_argument("--detector-batch-size", "--yolo-batch-size", type=int, default=8)
+    p.add_argument("--detector-image-load-workers", "--yolo-image-load-workers", type=int, default=4)
     p.add_argument("--depth-model-backend", choices=["tensorrt", "torch"], default="tensorrt")
     p.add_argument("--depth-batch-size", type=int, default=256)
     p.add_argument("--depth-cuda-graphs", action=argparse.BooleanOptionalAction, default=True)
@@ -133,7 +135,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--stop-after-preprocessing",
         action="store_true",
-        help="Stop after YOLO detection and ROI measurement, retaining their staging CSV.",
+        help="Stop after particle detection and ROI measurement, retaining their staging CSV.",
     )
     p.add_argument(
         "--keep-intermediate-csv",
@@ -153,7 +155,14 @@ def main() -> None:
         end_index=args.end_index,
     )
     run_dir = repo_path(args.run_dir)
-    yolo_weights = repo_path(args.yolo_weights)
+    defaults = DetectionConfig.for_backend(args.detector)
+    if args.contrast_in_max is None:
+        args.contrast_in_max = defaults.contrast_input_max
+    if args.conf is None:
+        args.conf = defaults.confidence
+    if args.iou is None:
+        args.iou = defaults.nms_iou
+    detector_weights = repo_path(args.detector_weights or Path(DETECTOR_WEIGHTS[args.detector]))
     depth_checkpoint = repo_path(args.depth_checkpoint)
     depth_fallback_checkpoint = repo_path(args.depth_fallback_checkpoint)
     slice_diam_weights = repo_path(args.slice_diam_weights)
@@ -162,7 +171,7 @@ def main() -> None:
     model_artifacts = {
         role: artifact_fingerprint(path, run_dir=run_dir)
         for role, path in {
-            "detector": yolo_weights,
+            "detector": detector_weights,
             "depth_primary": depth_checkpoint,
             "depth_fallback": depth_fallback_checkpoint,
             "diameter": slice_diam_weights,
@@ -207,9 +216,9 @@ def main() -> None:
         )
 
     overwrite = ["--overwrite"] if args.overwrite else []
-    yolo_device = args.yolo_device if args.yolo_device is not None else args.device
-    if str(yolo_device).startswith("cuda:"):
-        yolo_device = str(yolo_device).split(":", 1)[1]
+    detector_device = args.detector_device if args.detector_device is not None else args.device
+    if str(detector_device).startswith("cuda:"):
+        detector_device = str(detector_device).split(":", 1)[1]
 
     steps: list[dict[str, object]] = []
     started = time.perf_counter()
@@ -248,13 +257,15 @@ def main() -> None:
     )
 
     roi_output_csv = measured_csv if args.direct_roi_track_ids else measured_preids_csv
-    yolo_cmd = [
+    detector_cmd = [
         py,
         str(DETECTION_DIR / "raw_detect_best.py"),
+        "--detector",
+        args.detector,
         "--image-dir",
         str(image_dir),
         "--weights",
-        str(yolo_weights),
+        str(detector_weights),
         "--out-csv",
         str(raw_csv),
         "--frame-stats-csv",
@@ -270,16 +281,16 @@ def main() -> None:
         "--contrast-in-max",
         str(args.contrast_in_max),
         "--imgsz",
-        str(args.yolo_imgsz),
+        str(args.detector_imgsz),
         "--device",
-        str(yolo_device),
+        str(detector_device),
         "--batch-size",
-        str(args.yolo_batch_size),
+        str(args.detector_batch_size),
         "--image-load-workers",
-        str(args.yolo_image_load_workers),
+        str(args.detector_image_load_workers),
     ]
-    yolo_cmd += overwrite
-    run_step("yolo_raw_minip_detection", yolo_cmd, steps)
+    detector_cmd += overwrite
+    run_step(f"{args.detector}_raw_minip_detection", detector_cmd, steps)
 
     roi_cmd = [
         py,
@@ -343,6 +354,7 @@ def main() -> None:
             "run_dir": "run:.",
             "raw_detections_csv": portable_path(raw_csv, run_dir=run_dir),
             "measured_roi_csv": portable_path(measured_csv, run_dir=run_dir),
+            "detector": args.detector,
             "model_artifacts": model_artifacts,
             "steps": steps,
             "elapsed_sec": time.perf_counter() - started,
@@ -503,11 +515,12 @@ def main() -> None:
             "diameter_ratio_threshold": float(args.hybrid_ratio_threshold),
             "diameter_min_bbox_side_um": float(args.hybrid_min_bbox_side_um),
         },
+        "detector": args.detector,
         "model_artifacts": model_artifacts,
         "performance_options": {
-            "yolo_batch_size": int(args.yolo_batch_size),
-            "yolo_image_size": int(args.yolo_imgsz),
-            "yolo_image_load_workers": int(args.yolo_image_load_workers),
+            f"{args.detector}_batch_size": int(args.detector_batch_size),
+            f"{args.detector}_image_size": int(args.detector_imgsz),
+            f"{args.detector}_image_load_workers": int(args.detector_image_load_workers),
             "roi_image_prefetch_workers": int(args.roi_image_prefetch_workers),
             "roi_image_prefetch_frames": int(args.roi_image_prefetch_frames),
             "prefetch_holo_workers": int(args.prefetch_holo_workers),

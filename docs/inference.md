@@ -7,7 +7,7 @@ When enabled in the acquisition, [temporal background removal](acquisitions.md#t
 For every selected frame, HoloD3:
 
 1. copies a supplied MinIP or reconstructs one from raw holograms;
-2. applies the detector contrast mapping and YOLO particle detection;
+2. detects particles using the selected MinIP mapping and either YOLO26-L or [RF-DETR Large](rfdetr.md),
 3. measures a contrast-area region for particle centre and depth conditioning;
 4. reconstructs the configured depth planes;
 5. scores every selected plane with the primary depth model;
@@ -24,7 +24,7 @@ No step links a particle across frames.
 
 `production` uses TensorRT FP16 for the two learned reconstruction models and refuses silent backend fallback. It requires CUDA, `torch-tensorrt`, and a compatible GPU. The first shape invocation may compile engines; later invocations are faster.
 
-Depth and diameter state-dictionary checkpoints are loaded with PyTorch's restricted weights-only loader. Ultralytics detector checkpoints are executable pickle-based artifacts; use only checkpoints you created or obtained from a trusted source. This warning applies especially to checkpoint paths entered in the trusted-local Web UI.
+Depth and diameter state-dictionary checkpoints are loaded with PyTorch's restricted weights-only loader. Detector checkpoints can contain executable pickle data. Use only checkpoints you created or obtained from a trusted source. This warning applies especially to checkpoint paths entered in the trusted-local Web UI.
 
 Both presets use the same detector, thresholds, model weights, reconstruction grid from the acquisition file, and fallback semantics.
 
@@ -97,7 +97,7 @@ The normal production checkpoint locations are:
 | Small-particle depth fallback | `models/production/depth-fallback.pt` |
 | Reconstructed-slice diameter regressor | `models/production/diameter.pt` |
 
-Use `--yolo-weights`, `--depth-primary-weights`, `--depth-fallback-weights`, and `--diameter-weights` to replace them independently. A custom inference YAML may also replace paths and all thresholds.
+Use `--detector-weights`, `--depth-primary-weights`, `--depth-fallback-weights`, and `--diameter-weights` to replace them independently. The existing `--yolo-weights` option remains available for YOLO. Select [RF-DETR](rfdetr.md) with `--detector rfdetr`. A custom inference YAML may also replace paths and thresholds.
 
 ## Optional fallback rules
 

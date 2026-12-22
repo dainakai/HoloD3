@@ -16,19 +16,19 @@
       "path": "models/production/depth-primary.pt",
       "bytes": 157685,
       "sha256": "c69ea9c713f5d588ab5b1c43ef52702a449496b0c3d591b87f0349fa8f9e0d21",
-      "scopes": ["production", "reproduction", "all"]
+      "scopes": ["production", "reconstruction", "reproduction", "all"]
     },
     {
       "path": "models/production/depth-fallback.pt",
       "bytes": 152373,
       "sha256": "cfb3632c4c9e96a3e0da4d25f6ff23183f1e49869400ff6d39542fa1bdca3ea3",
-      "scopes": ["production", "reproduction", "all"]
+      "scopes": ["production", "reconstruction", "reproduction", "all"]
     },
     {
       "path": "models/production/diameter.pt",
       "bytes": 6750991,
       "sha256": "50faaf673cd4e7fb2034d76c5e249c8a8b7eb7fcc98d8670039fc53c9f9a1f26",
-      "scopes": ["production", "reproduction", "all"]
+      "scopes": ["production", "reconstruction", "reproduction", "all"]
     },
     {
       "path": "models/initializers/detector-architecture.pt",

@@ -5,6 +5,7 @@ import csv
 import json
 import os
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +15,13 @@ import cv2
 import numpy as np
 import torch
 from tqdm import tqdm
-from ultralytics import YOLO
+
+if __name__ == "__main__":
+    # The pipeline executes this file by path, including from source-only checkouts.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from holod3.config import DETECTOR_WEIGHTS, DetectionConfig, PipelineConfig
+from holod3.detector import ParticleDetector, prepare_minip
 
 
 def natural_key(path: str | Path) -> list[Any]:
@@ -81,21 +88,6 @@ def selected_image_items(
     return items
 
 
-def contrast_stretch_0_75_to_255(img_u8: np.ndarray, in_max: int = 75) -> np.ndarray:
-    x = img_u8.astype(np.float32)
-    x = np.clip(x, 0, float(in_max)) * (255.0 / float(in_max))
-    return x.astype(np.uint8)
-
-
-def apply_contrast(img_bgr: np.ndarray, in_max: int = 75) -> np.ndarray:
-    if img_bgr.ndim == 2:
-        gray = img_bgr
-    else:
-        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    stretched = contrast_stretch_0_75_to_255(gray, in_max=in_max)
-    return cv2.cvtColor(stretched, cv2.COLOR_GRAY2BGR)
-
-
 def batched(items: list[tuple[int, Path]], batch_size: int) -> list[list[tuple[int, Path]]]:
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
@@ -105,25 +97,19 @@ def load_and_prepare_image(item: tuple[int, Path], contrast_in_max: int) -> tupl
     img = cv2.imread(str(img_path), cv2.IMREAD_UNCHANGED)
     if img is None:
         raise RuntimeError(f"Failed to read image: {img_path}")
-    if img.ndim == 2:
-        img_bgr = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    elif img.shape[2] == 4:
-        img_bgr = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-    else:
-        img_bgr = img
-    shape = (int(img_bgr.shape[0]), int(img_bgr.shape[1]))
-    return frame, img_path, apply_contrast(img_bgr, in_max=contrast_in_max), shape
+    return frame, img_path, prepare_minip(img, input_max=contrast_in_max), img.shape[:2]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Run raw YOLO detections with production-checkpoint-compatible preprocessing. "
+            "Run MinIP detections with production-checkpoint-compatible preprocessing. "
             "Particle center and diameter are measured by the downstream HoloD3 stages."
         )
     )
     parser.add_argument("--image-dir", required=True)
-    parser.add_argument("--weights", default="models/production/detector.pt")
+    parser.add_argument("--detector", choices=DETECTOR_WEIGHTS, default="yolo")
+    parser.add_argument("--weights")
     parser.add_argument("--out-csv", required=True)
     parser.add_argument("--frame-stats-csv", default=None)
     parser.add_argument("--summary-json", default=None)
@@ -133,10 +119,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--end-index", type=int, default=None, help="Last zero-based sorted image index, inclusive.")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--imgsz", type=int, default=1024)
-    parser.add_argument("--conf", type=float, default=0.10)
-    parser.add_argument("--iou", type=float, default=0.15)
+    parser.add_argument("--conf", type=float)
+    parser.add_argument("--iou", type=float)
     parser.add_argument("--max-det", type=int, default=600)
-    parser.add_argument("--device", default="0", help="Ultralytics device, e.g. 0, cuda:0, or cpu.")
+    parser.add_argument("--device", default="0", help="Detector device, e.g. 0, cuda:0, or cpu.")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument(
         "--image-load-workers",
@@ -145,9 +131,18 @@ def parse_args() -> argparse.Namespace:
         help="Thread workers for image read + contrast preprocessing. 0 keeps sequential loading.",
     )
     parser.add_argument("--half", action="store_true")
-    parser.add_argument("--contrast-in-max", type=int, default=75)
+    parser.add_argument("--contrast-in-max", type=int)
     parser.add_argument("--overwrite", action="store_true")
-    return parser.parse_args()
+    args = parser.parse_args()
+    defaults = DetectionConfig.for_backend(args.detector)
+    if args.contrast_in_max is None:
+        args.contrast_in_max = defaults.contrast_input_max
+    if args.conf is None:
+        args.conf = defaults.confidence
+    if args.iou is None:
+        args.iou = defaults.nms_iou
+    args.weights = args.weights or DETECTOR_WEIGHTS[args.detector]
+    return args
 
 
 def main() -> None:
@@ -203,7 +198,10 @@ def main() -> None:
         dev_index = int(device) if str(device).isdigit() else 0
         print(f"GPU: {torch.cuda.get_device_name(dev_index)}")
 
-    model = YOLO(str(weights))
+    config = PipelineConfig.preset("portable-torch").with_detector(args.detector)
+    detector = ParticleDetector(weights=weights.resolve(), config=config, device=device)
+    # Load before opening output files and timing the first batch.
+    _ = detector.model
 
     fieldnames = [
         "frame", "file",
@@ -234,7 +232,7 @@ def main() -> None:
         load_workers = max(0, int(args.image_load_workers))
         executor = ThreadPoolExecutor(max_workers=load_workers) if load_workers > 0 else None
         try:
-            for chunk in tqdm(batched(items, max(1, args.batch_size)), desc="YOLO raw detect", unit="batch"):
+            for chunk in tqdm(batched(items, max(1, args.batch_size)), desc=f"{args.detector} raw detect", unit="batch"):
                 infer_images: list[np.ndarray] = []
                 orig_shapes: list[tuple[int, int]] = []
                 chunk_items: list[tuple[int, Path]] = []
@@ -251,27 +249,21 @@ def main() -> None:
                     infer_images.append(infer_img)
 
                 pred_started = time.perf_counter()
-                results = model.predict(
-                    source=infer_images,
-                    imgsz=args.imgsz,
-                    conf=args.conf,
-                    iou=args.iou,
-                    device=device,
-                    max_det=args.max_det,
+                results = detector.predict_prepared_batch(
+                    infer_images,
+                    image_size=args.imgsz,
+                    confidence=args.conf,
+                    nms_iou=args.iou,
+                    max_detections=args.max_det,
                     half=args.half,
-                    verbose=False,
-                    save=False,
-                    stream=False,
-                    end2end=False,
                 )
                 pred_elapsed = time.perf_counter() - pred_started
                 predict_sec_total += pred_elapsed
                 write_started = time.perf_counter()
                 per_frame_elapsed = (read_elapsed + pred_elapsed) / max(1, len(chunk))
 
-                for (frame, img_path), result, (img_h, img_w) in zip(chunk_items, results, orig_shapes):
-                    boxes = result.boxes
-                    n_det = 0 if boxes is None else len(boxes)
+                for (frame, img_path), result, (img_h, img_w) in zip(chunk_items, results, orig_shapes, strict=True):
+                    n_det = len(result.scores)
                     frame_counts.append(int(n_det))
                     frame_elapsed.append(per_frame_elapsed)
                     stat_writer.writerow(
@@ -284,14 +276,8 @@ def main() -> None:
                             "elapsed_sec": f"{per_frame_elapsed:.6f}",
                         }
                     )
-                    if n_det == 0 or boxes is None:
-                        continue
-
-                    xyxy = boxes.xyxy.detach().cpu().numpy().astype(float)
-                    xywh = boxes.xywh.detach().cpu().numpy().astype(float)
-                    confs = boxes.conf.detach().cpu().numpy().astype(float)
-                    cls_ids = boxes.cls.detach().cpu().numpy().astype(int)
-                    for raw_det_id, (bb_xyxy, bb_xywh, conf, cls_id) in enumerate(zip(xyxy, xywh, confs, cls_ids)):
+                    rows = zip(result.xyxy, result.xywh, result.scores, result.classes, strict=True)
+                    for raw_det_id, (bb_xyxy, bb_xywh, conf, cls_id) in enumerate(rows):
                         x1, y1, x2, y2 = bb_xyxy.tolist()
                         xc, yc, bw, bh = bb_xywh.tolist()
                         det_writer.writerow(
@@ -336,6 +322,7 @@ def main() -> None:
     counts = np.asarray(frame_counts, dtype=np.int32)
     elapsed = time.perf_counter() - t0
     summary = {
+        "detector": args.detector,
         "weights": str(weights),
         "image_dir": str(image_dir),
         "out_csv": str(out_csv),

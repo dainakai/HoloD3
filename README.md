@@ -50,6 +50,16 @@ uv run holod3 demo --limit 0 --run-dir runs/experimental-demo
 
 Use `--overwrite` only when intentionally replacing an existing run.
 
+### Optional RF-DETR Large detector
+
+YOLO26-L remains the default. With the [particle-specific RF-DETR checkpoint](docs/rfdetr.md) in place, run the same demo with a different MinIP detector.
+
+```bash
+uv run --frozen --extra rfdetr holod3 demo --detector rfdetr --limit 1 --run-dir runs/demo-rfdetr
+```
+
+The [RF-DETR guide](docs/rfdetr.md) covers a separate installation without Ultralytics, checkpoint verification, the Python API and size-dependent recall. The RF-DETR checkpoint is local only. For a pip installation, select the detector with `pip install -e '.[yolo]'` or `pip install -e '.[rfdetr]'`.
+
 ## Web UI
 
 ```bash

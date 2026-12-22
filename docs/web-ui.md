@@ -14,11 +14,13 @@ The UI has no user accounts, authentication, or path sandbox. It can read paths 
 
 The server accepts at most one queued/running full-pipeline job and rejects decoded detector images above 16,777,216 pixels. These resource guards are not an authentication boundary.
 
+The **Particle detector** selector applies to both workflows. To switch between YOLO26-L and RF-DETR Large, [provide the RF-DETR particle checkpoint](rfdetr.md) and start the server with `uv run --frozen --extra rfdetr holod3 web`. Add `--detector rfdetr` after `web` to select RF-DETR on page load. Each request needs the corresponding detector package and checkpoint.
+
 ## Detector-only workflow
 
 1. In **MinIP particle detection**, either select an image upload or enter a local image path.
 2. If both are supplied, the upload is used.
-3. Select **Run YOLO detection**.
+3. Select **Run detection**.
 4. Wait for the status to report a detection count.
 5. Inspect the annotated image and detection JSON shown below the form.
 
@@ -50,7 +52,7 @@ Enter the resulting YAML path in **Acquisition YAML**. The YAML supplies image d
 
 ## Custom checkpoints
 
-Expand **Model checkpoint paths** and enter server-visible paths for any or all of:
+The full pipeline accepts overrides under **Model checkpoint paths**. Detector-only inference uses the detector checkpoint configured at server startup. For a custom RF-DETR checkpoint, start with `holod3 web --detector rfdetr --detector-weights path/to/particles.pth`. The full pipeline allows overrides for these roles.
 
 - detector;
 - primary depth scorer;
@@ -65,7 +67,7 @@ Use a validated `single_gabor` acquisition YAML in the same full-pipeline form. 
 
 ## Failure diagnosis
 
-- **Missing checkpoint:** authenticate and run `holod3 fetch-models`, or correct the expanded checkpoint path fields.
+- **Missing checkpoint** — Use `holod3 fetch-models` for the production weights. Supply the optional RF-DETR checkpoint locally.
 - **Acquisition schema/path error:** run `holod3 validate-acquisition` in a terminal for a focused diagnostic.
 - **Existing output directory:** choose a new directory. Web jobs never overwrite prior results.
 - **Backend error:** restart with `--preset portable-torch`; use `production` only with a compatible CUDA/TensorRT environment.

@@ -18,7 +18,7 @@ flowchart TD
     G --> J[minimum-intensity projection]
     I --> K[model-ready MinIP]
     J --> K
-    K --> L[YOLO detector]
+    K --> L[YOLO26-L or RF-DETR Large detector]
     L --> M[contrast-area centre and conditioning diameter]
     M --> N[primary depth score over selected slices]
     N --> O{small fallback route?}
@@ -42,7 +42,7 @@ flowchart TD
 - `holod3/reconstruction.py` implements shared dual-camera phase retrieval, single-Gabor initialization, propagation setup, distortion calibration, and MinIP generation.
 - `holod3/config.py` validates inference model/runtime/fallback policy.
 - `holod3/pipeline.py` exposes the Python facade and invokes the executable core.
-- `holod3/detector.py` exposes detector-only inference.
+- `holod3/detector.py` shares MinIP preprocessing and batch inference between the direct API and the pipeline. `holod3/rfdetr_backend.py` loads the optional particle checkpoint and removes duplicate queries.
 - `holod3/visualization.py` builds self-contained Plotly animations.
 - `holod3/datasets.py` installs private dataset bundles safely and atomically.
 - `holod3/web.py` provides the trusted-local asynchronous Web workflow.

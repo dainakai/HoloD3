@@ -17,7 +17,9 @@ The private model manifest pins one immutable Hugging Face revision. HoloD3 veri
 
 ## Detector
 
-The detector is an Ultralytics YOLO26l checkpoint trained on MinIP particle boxes. Its final fine-tuning schedule combines experimental and synthetic projections with an explicit 4:1 experimental repeat ratio and uses experimental-only validation.
+The default detector is an Ultralytics YOLO26l checkpoint trained on MinIP particle boxes. Its final fine-tuning schedule combines experimental and synthetic projections with an explicit 4:1 experimental repeat ratio and uses experimental-only validation.
+
+The [optional RF-DETR Large detector](rfdetr.md) uses a separate, locally supplied particle checkpoint. Its guide describes the input mapping, query cap and particle-size limitations. The following packaging metrics refer to YOLO26l.
 
 Recorded validation at packaging:
 

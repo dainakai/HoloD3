@@ -50,6 +50,19 @@
       "selection": "Epoch 52"
     }
   ],
+  "optional_detectors": {
+    "rfdetr": {
+      "id": "detector",
+      "role": "Optional MinIP particle detector",
+      "path": "models/optional/rfdetr-large.pth",
+      "bytes": 130603483,
+      "sha256": "c6515b0931623e5886f5af5414c9934d97c6afe90e0502887dc4f755afb435d3",
+      "framework": "RF-DETR Large",
+      "framework_version": "1.8.3",
+      "distribution": "local only",
+      "selection": "Single-class, 600-query particle checkpoint, regular weights after hard-negative fine-tuning"
+    }
+  },
   "training_initializers": [
     {
       "id": "detector-architecture",

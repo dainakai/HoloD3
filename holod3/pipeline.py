@@ -46,7 +46,9 @@ class HoloD3Pipeline:
         self.root = repository_root()
 
     def verify(self, *, check_hash: bool = True) -> None:
-        statuses = verify_production_artifacts(root=self.root, check_hash=check_hash)
+        statuses = verify_production_artifacts(
+            root=self.root, detector=self.config.detection.backend, check_hash=check_hash
+        )
         failures = [status for status in statuses if not status.ok]
         if failures:
             details = "\n".join(
@@ -78,14 +80,16 @@ class HoloD3Pipeline:
         """Verify only packaged checkpoints that the current config still uses."""
 
         role_to_config = {
-            "detector": "yolo",
+            "detector": self.config.detection.backend,
             "depth-primary": "depth_primary",
             "depth-fallback": "depth_fallback",
             "diameter": "diameter",
         }
         configured = self.config.model_paths(self.root)
         required_fields = self.config.required_model_fields()
-        manifest = load_production_manifest(self.root / "models" / "production" / "manifest.json")
+        manifest = load_production_manifest(
+            self.root / "models" / "production" / "manifest.json", detector=self.config.detection.backend
+        )
         artifact_ids = [
             str(artifact["id"])
             for artifact in manifest["artifacts"]
@@ -97,6 +101,7 @@ class HoloD3Pipeline:
             return
         statuses = verify_production_artifacts(
             root=self.root,
+            detector=self.config.detection.backend,
             artifact_ids=artifact_ids,
             check_hash=check_hash,
         )
@@ -154,7 +159,8 @@ class HoloD3Pipeline:
         reconstruction = self.config.reconstruction
         fallbacks = self.config.fallbacks
         runtime = self.config.runtime
-        device, yolo_device = self.resolve_runtime_devices()
+        device, detector_device = self.resolve_runtime_devices()
+        prefix = "yolo" if detection.backend == "yolo" else "detector"
         command = [
             sys.executable,
             str(self.root / "src" / "pipeline" / "run_pipeline_fused.py"),
@@ -166,10 +172,12 @@ class HoloD3Pipeline:
             str(limit),
             "--device",
             device,
-            "--yolo-device",
-            yolo_device,
-            "--yolo-weights",
-            str(models["yolo"]),
+            "--detector",
+            detection.backend,
+            f"--{prefix}-device",
+            detector_device,
+            f"--{prefix}-weights",
+            str(models[detection.backend]),
             "--depth-checkpoint",
             str(models["depth_primary"]),
             "--depth-fallback-checkpoint",
@@ -184,11 +192,11 @@ class HoloD3Pipeline:
             str(detection.max_detections),
             "--contrast-in-max",
             str(detection.contrast_input_max),
-            "--yolo-imgsz",
+            f"--{prefix}-imgsz",
             str(detection.image_size),
-            "--yolo-batch-size",
+            f"--{prefix}-batch-size",
             str(detection.batch_size),
-            "--yolo-image-load-workers",
+            f"--{prefix}-image-load-workers",
             str(detection.image_load_workers),
             "--depth-model-backend",
             runtime.depth_model_backend,

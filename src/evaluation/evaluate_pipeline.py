@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate YOLO -> DepthModel -> SliceDiamModel output against synthetic truth."""
+"""Evaluate detector -> DepthModel -> SliceDiamModel output against synthetic truth."""
 
 from __future__ import annotations
 
@@ -250,7 +250,7 @@ def plot_by_bin(by_bin: pd.DataFrame, out_dir: Path) -> None:
     x = np.arange(len(by_bin))
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
     axes[0].bar(x, by_bin["recall"])
-    axes[0].set_ylabel("YOLO recall")
+    axes[0].set_ylabel("Detector recall")
     axes[0].set_ylim(0, 1.05)
     axes[1].bar(x, by_bin.get("depth_mae_um", np.nan))
     axes[1].set_ylabel("Depth MAE [um]")
@@ -274,7 +274,7 @@ def write_report(summary: dict[str, Any], out_dir: Path) -> None:
         "",
         f"- truth: {summary['truth_count']:,}",
         f"- prediction: {summary['prediction_count']:,}",
-        f"- YOLO recall / precision / F1: {summary['recall']:.4f} / {summary['precision']:.4f} / {summary['f1']:.4f}",
+        f"- Detector recall / precision / F1: {summary['recall']:.4f} / {summary['precision']:.4f} / {summary['f1']:.4f}",
         f"- Fraction of truth particles associated with multiple predictions: {summary['duplicate_truth_fraction']:.4f}",
         f"- matched ROI mean IoU: {summary.get('roi', {}).get('mean_iou', float('nan')):.4f}",
         f"- Depth MAE: {depth.get('mae', float('nan')):.2f} um",

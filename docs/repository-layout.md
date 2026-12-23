@@ -8,12 +8,15 @@ HoloD3/
 │   ├── acquisition.py        # Portable acquisition schema and input validation
 │   ├── artifacts.py          # Model manifest download and SHA-256 verification
 │   ├── background.py         # Shared temporal background preparation for inference
+│   ├── center_backend.py     # HoloD3 Center network, peak decoder and box refinement
+│   ├── center_shift.py       # Merge original and shifted detections
 │   ├── checkpoints.py        # Restricted state-dictionary checkpoint loader
 │   ├── config.py             # Typed inference/model/fallback/runtime policy
 │   ├── datasets.py           # Safe dataset-bundle download and atomic installation
 │   ├── detector.py           # Direct MinIP detector API
 │   ├── pipeline.py           # HoloD3Pipeline and PipelineResult facade
 │   ├── reconstruction.py     # Dual phase retrieval, single Gabor, propagation, MinIP
+│   ├── rfdetr_backend.py     # Optional RF-DETR detector and query filtering
 │   ├── transforms.py         # Built-in and user-supplied image transforms
 │   ├── visualization.py      # Self-contained animated 3D HTML
 │   ├── web.py                # Trusted-local Flask application
@@ -31,6 +34,7 @@ HoloD3/
 │   └── README.md             # Data roles and access policy
 ├── models/
 │   ├── production/           # Manifest plus ignored semantic checkpoint paths
+│   ├── optional/             # Local Center and RF-DETR particle checkpoints
 │   ├── initializers/         # Ignored detector reproduction initializers
 │   ├── remote_manifest.json  # Pinned model revision, byte sizes, and SHA-256 values
 │   └── README.md             # Model role and download map

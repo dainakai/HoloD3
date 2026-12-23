@@ -11,7 +11,11 @@ from typing import Any
 
 import yaml
 
-DETECTOR_WEIGHTS = {"yolo": "models/production/detector.pt", "rfdetr": "models/optional/rfdetr-large.pth"}
+DETECTOR_WEIGHTS = {
+    "yolo": "models/production/detector.pt",
+    "rfdetr": "models/optional/rfdetr-large.pth",
+    "center": "models/optional/center.pt",
+}
 
 
 def repository_root() -> Path:
@@ -47,6 +51,7 @@ class ModelConfig:
     depth_fallback: str
     diameter: str
     rfdetr: str | None = None
+    center: str | None = None
 
     def paths(self) -> dict[str, str]:
         return {name: path for name, path in asdict(self).items() if path is not None}
@@ -65,10 +70,12 @@ class DetectionConfig:
 
     @classmethod
     def for_backend(cls, backend: str) -> DetectionConfig:
+        if backend == "center":
+            return cls(backend=backend, confidence=0.25, nms_iou=1.0, contrast_input_max=255)
         if backend == "rfdetr":
             return cls(backend=backend, confidence=0.25, nms_iou=0.50, contrast_input_max=255)
         if backend != "yolo":
-            raise ValueError(f"Unknown detector {backend!r}. Choose yolo or rfdetr.")
+            raise ValueError(f"Unknown detector {backend!r}. Choose from {', '.join(DETECTOR_WEIGHTS)}.")
         return cls()
 
 
@@ -188,7 +195,7 @@ class PipelineConfig:
             raise ValueError(f"Unsupported inference schema_version: {self.schema_version}")
         backend = self.detection.backend
         if backend not in DETECTOR_WEIGHTS:
-            raise ValueError("detection.backend must be yolo or rfdetr")
+            raise ValueError(f"detection.backend must be one of {', '.join(DETECTOR_WEIGHTS)}")
         paths = self.models.paths()
         for name in self.required_model_fields():
             if not isinstance(paths.get(name), (str, Path)) or not str(paths[name]).strip():
@@ -222,6 +229,10 @@ class PipelineConfig:
                 raise ValueError(f"{field} must be positive")
         if backend == "rfdetr" and self.detection.image_size % 32:
             raise ValueError("RF-DETR Large requires detection.image_size to be a multiple of 32")
+        if backend == "center" and self.detection.image_size % 2:
+            raise ValueError("The center detector requires an even detection.image_size")
+        if backend == "center" and self.detection.nms_iou != 1.0:
+            raise ValueError("The center detector uses local peak suppression. Leave detection.nms_iou at 1.0.")
         for field, value in nonnegative_integers.items():
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{field} must be a non-negative integer")

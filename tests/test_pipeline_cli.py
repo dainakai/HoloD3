@@ -206,8 +206,10 @@ def test_shareable_provenance_hashes_models_and_clears_deleted_intermediate_path
     assert payload["depth_output"] is None and not payload["intermediate_csv_retained"]
 
 
-@pytest.mark.parametrize("reuse", [False, True])
-def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, monkeypatch: object, reuse: bool) -> None:
+@pytest.mark.parametrize("backend,reuse", [("yolo", False), ("yolo", True), ("rfdetr", False), ("center", True)])
+def test_pipeline_passes_corrected_acquisition_to_depth_stage(
+    tmp_path: Path, monkeypatch: object, backend: str, reuse: bool
+) -> None:
     acquisition_path = make_gabor_acquisition(tmp_path)
     assert cv2.imwrite(str(tmp_path / "holograms/second.png"), np.full((8, 8), 120, dtype=np.uint8))
     mapping = yaml.safe_load(acquisition_path.read_text(encoding="utf-8"))
@@ -224,12 +226,16 @@ def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, mo
         def path_arg(flag: str) -> Path:
             return Path(command[command.index(flag) + 1])
 
-        if name == "yolo_raw_minip_detection":
+        if name == f"{backend}_raw_minip_detection":
             assert sorted(path.name for path in path_arg("--image-dir").glob("*.png")) == ["second.png"]
             pd.DataFrame([{"file": "second.png"}]).to_csv(path_arg("--out-csv"), index=False)
             pd.DataFrame([{"frame": 0}]).to_csv(path_arg("--frame-stats-csv"), index=False)
             path_arg("--summary-json").write_text("{}", encoding="utf-8")
         elif name == "measure_detection_roi_for_depth_input":
+            if backend == "center":
+                assert command[command.index("--roi-center") + 1] == "detector"
+            else:
+                assert "--roi-center" not in command
             pd.DataFrame([{"file": "second.png"}]).to_csv(path_arg("--out-csv"), index=False)
             path_arg("--summary-json").write_text("{}", encoding="utf-8")
         elif name == "estimate_depth_and_slice_diameter_fused":
@@ -253,6 +259,7 @@ def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, mo
     config = config_with_tiny_weights(tmp_path).with_runtime(
         reuse_depth_crops=reuse, depth_input_reuse=reuse, fuse_ifft_normalization=reuse,
     )
+    config = config.with_detector(backend, weights=config.models.yolo)
     command = HoloD3Pipeline(config).build_command(
         acquisition=acquisition_path, run_dir=run_dir, limit=1, start_index=1,
     )
@@ -260,6 +267,7 @@ def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, mo
     monkeypatch.setattr(run_pipeline_fused, "run_step", fake_step)  # type: ignore[attr-defined]
     run_pipeline_fused.main()
     summary = json.loads((run_dir / "pipeline_summary.json").read_text())
+    assert summary["minip_roi_center"] == ("detector" if backend == "center" else "contrast")
     assert summary["background_removal"]["source_frames"] == 2
     assert summary["performance_options"]["depth_cuda_graphs"] is False
     for name in ("reuse_depth_crops", "depth_input_reuse", "fuse_ifft_normalization"):

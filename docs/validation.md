@@ -146,7 +146,7 @@ Packaging metadata recorded:
 - fallback-depth validation argmax MAE `72.00 µm`; and
 - diameter validation MAE `1.1269 µm`.
 
-These metrics retain their original dataset-domain limitations described in [model-card.md](model-card.md).
+These metrics retain their original dataset-domain limitations described in [model-card.md](model-card.md). The packaged detector is YOLO26-L. See the [detector comparison](center.md#measurements-and-limits) for box accuracy, small-particle recall, 3D accuracy and latency with YOLO26-L, HoloD3 Center and RF-DETR Large.
 
 ## Acceptance for a new instrument
 

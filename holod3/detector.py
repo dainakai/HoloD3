@@ -63,7 +63,8 @@ def contrast_stretch_0_75_to_255(image: np.ndarray, input_max: int = 75) -> np.n
     return (values * (255.0 / float(input_max))).astype(np.uint8)
 
 
-def prepare_minip(image: np.ndarray, input_max: int = 75) -> np.ndarray:
+def prepare_minip(image: np.ndarray, input_max: int = 75, *, single_channel: bool = False) -> np.ndarray:
+    """Apply the MinIP contrast range. Single-channel input can be returned without copying."""
     if image.ndim == 2:
         gray = image
     elif image.ndim == 3 and image.shape[2] == 4:
@@ -72,8 +73,9 @@ def prepare_minip(image: np.ndarray, input_max: int = 75) -> np.ndarray:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     else:
         raise ValueError(f"Expected a grayscale, BGR, or BGRA image; got shape {image.shape}")
-    stretched = contrast_stretch_0_75_to_255(gray, input_max=input_max)
-    return cv2.cvtColor(stretched, cv2.COLOR_GRAY2BGR)
+    if input_max != 255 or gray.dtype != np.uint8:
+        gray = contrast_stretch_0_75_to_255(gray, input_max=input_max)
+    return gray if single_channel else cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
 
 def _natural_key(path: Path) -> list[str | int]:
@@ -121,6 +123,10 @@ class ParticleDetector:
                 raise FileNotFoundError(f"{self.backend} weights do not exist: {self.weights}")
             if self.backend == "rfdetr":
                 self._model = load_rfdetr(self.weights, self.device)
+            elif self.backend == "center":
+                from holod3.center_backend import CenterBackend
+
+                self._model = CenterBackend(self.weights, self.device)
             else:
                 try:
                     from ultralytics import YOLO
@@ -149,7 +155,22 @@ class ParticleDetector:
         max_detections: int,
         half: bool = False,
     ) -> list[DetectionArrays]:
-        """Run already contrast-mapped three-channel grayscale images through one backend."""
+        """Run contrast-mapped grayscale triplets. Center also accepts 2D grayscale arrays."""
+        if self.backend == "center":
+            if half:
+                raise ValueError("The center detector selects precision from the checkpoint. Omit --half.")
+            if nms_iou != 1.0:
+                raise ValueError("The center detector uses local peak suppression. Omit the IoU override.")
+            results = self.model.predict(
+                images, image_size=image_size, confidence=confidence, max_detections=max_detections
+            )
+            frames = []
+            for result in results:
+                xywh = result[:, :4]
+                xy, half_size = xywh[:, :2], xywh[:, 2:] / 2
+                boxes = np.column_stack((xy - half_size, xy + half_size))
+                frames.append(DetectionArrays(boxes, xywh, result[:, 4], np.zeros(len(result), dtype=np.int64)))
+            return frames
         if self.backend == "rfdetr":
             if half:
                 raise ValueError("The RF-DETR particle detector uses FP32. Omit --half.")
@@ -209,8 +230,8 @@ class ParticleDetector:
     ) -> list[Detection]:
         raw = self.read_image(image) if isinstance(image, (str, Path)) else image
         height, width = raw.shape[:2]
-        prepared = prepare_minip(raw, input_max=self.config.detection.contrast_input_max)
         detection = self.config.detection
+        prepared = prepare_minip(raw, input_max=detection.contrast_input_max, single_channel=self.backend == "center")
         (result,) = self.predict_prepared_batch(
             [prepared],
             image_size=image_size or detection.image_size,

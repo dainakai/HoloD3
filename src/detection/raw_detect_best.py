@@ -8,6 +8,7 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -92,12 +93,15 @@ def batched(items: list[tuple[int, Path]], batch_size: int) -> list[list[tuple[i
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
 
-def load_and_prepare_image(item: tuple[int, Path], contrast_in_max: int) -> tuple[int, Path, np.ndarray, tuple[int, int]]:
+def load_and_prepare_image(
+    item: tuple[int, Path], contrast_in_max: int, *, single_channel: bool = False
+) -> tuple[int, Path, np.ndarray, tuple[int, int]]:
     frame, img_path = item
     img = cv2.imread(str(img_path), cv2.IMREAD_UNCHANGED)
     if img is None:
         raise RuntimeError(f"Failed to read image: {img_path}")
-    return frame, img_path, prepare_minip(img, input_max=contrast_in_max), img.shape[:2]
+    prepared = prepare_minip(img, input_max=contrast_in_max, single_channel=single_channel)
+    return frame, img_path, prepared, img.shape[:2]
 
 
 def parse_args() -> argparse.Namespace:
@@ -184,7 +188,9 @@ def main() -> None:
     device = args.device
     if str(device).startswith("cuda:"):
         device = str(device).split(":", 1)[1]
-    if torch.cuda.is_available():
+    # Keep the center detector on the same cuDNN selection policy as the Python
+    # API. Timing-based kernel selection can move BF16 peaks across a threshold.
+    if torch.cuda.is_available() and args.detector != "center":
         torch.backends.cudnn.benchmark = True
 
     print(
@@ -231,16 +237,16 @@ def main() -> None:
 
         load_workers = max(0, int(args.image_load_workers))
         executor = ThreadPoolExecutor(max_workers=load_workers) if load_workers > 0 else None
+        prepare = partial(
+            load_and_prepare_image, contrast_in_max=args.contrast_in_max, single_channel=args.detector == "center"
+        )
         try:
             for chunk in tqdm(batched(items, max(1, args.batch_size)), desc=f"{args.detector} raw detect", unit="batch"):
                 infer_images: list[np.ndarray] = []
                 orig_shapes: list[tuple[int, int]] = []
                 chunk_items: list[tuple[int, Path]] = []
                 read_started = time.perf_counter()
-                if executor is None:
-                    prepared = [load_and_prepare_image(item, args.contrast_in_max) for item in chunk]
-                else:
-                    prepared = list(executor.map(lambda item: load_and_prepare_image(item, args.contrast_in_max), chunk))
+                prepared = [prepare(item) for item in chunk] if executor is None else list(executor.map(prepare, chunk))
                 read_elapsed = time.perf_counter() - read_started
                 image_load_sec_total += read_elapsed
                 for frame, img_path, infer_img, shape in prepared:

@@ -21,9 +21,9 @@ tmp/rf-only/bin/holod3 demo --detector rfdetr --limit 1 --run-dir runs/demo-rfde
 
 These commands use the portable Torch preset. The first command and the local detector checkpoint are sufficient for detector-only inference. On Windows use `tmp/rf-only/Scripts/holod3.exe` and set `UV_PROJECT_ENVIRONMENT` in your shell. For pip, use `pip install -e '.[rfdetr]'` in a fresh environment. A plain pip installation includes the shared package only. See [third-party notices](../THIRD_PARTY_NOTICES.md) for licensing and distribution limits.
 
-## Using both detectors
+## Switching detectors
 
-The default uv groups include YOLO. Add the RF-DETR extra to choose either backend at runtime. Use a fresh output directory for each run.
+The core installation supports [HoloD3 Center](center.md) with its local checkpoint. The default uv groups include YOLO. Add the RF-DETR extra to choose among all three detectors at runtime. Use a fresh output directory for each run.
 
 ```bash
 uv run --frozen --extra rfdetr holod3 detect data/demo/experimental/minip/005302.png \

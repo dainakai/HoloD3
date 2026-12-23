@@ -61,6 +61,17 @@
       "framework_version": "1.8.3",
       "distribution": "local only",
       "selection": "Single-class, 600-query particle checkpoint, regular weights after hard-negative fine-tuning"
+    },
+    "center": {
+      "id": "detector",
+      "role": "Optional MinIP particle detector",
+      "path": "models/optional/center.pt",
+      "bytes": 8375497,
+      "sha256": "77d57589d5490ed41a1f5199e6f28264eb0e22b6a807540612c3216cf24f4774",
+      "framework": "PyTorch HoloD3 Center",
+      "distribution": "local only",
+      "training_data": "detector-mixed and additional HoloD3 simulations",
+      "selection": "center35 EMA step 18000, two image shifts, paired patch refinement"
     }
   },
   "training_initializers": [

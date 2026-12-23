@@ -2,6 +2,8 @@
 
 HoloD3 records every packaged model's data, initializer, hyperparameters, selected checkpoint, and evaluation command in [reproduce-production.json](../configs/training/reproduce-production.json). The runner executes only repository-relative Python commands, writes only below `runs/`, never overwrites a stage output, and rejects network/destructive arguments in the ledger.
 
+For the optional single-channel detector, see [Training a HoloD3 Center base checkpoint](center.md#train-a-base-checkpoint). Its standalone training command uses the core dependencies and leaves the production training ledger unchanged.
+
 ## Prepare a fresh checkout
 
 ```bash

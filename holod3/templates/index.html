@@ -17,6 +17,7 @@
         <select id="detector" {% if not selectable %}disabled{% endif %}>
           <option value="yolo" {% if backend == "yolo" %}selected{% endif %}>YOLO26-L</option>
           <option value="rfdetr" {% if backend == "rfdetr" %}selected{% endif %}>RF-DETR Large</option>
+          <option value="center" {% if backend == "center" %}selected{% endif %}>HoloD3 Center</option>
         </select>
       </label>
     </header>
@@ -47,6 +48,7 @@
           <p class="hint">Use the packaged defaults, or enter trusted checkpoint paths visible to this machine. Never select a checkpoint from an untrusted source.</p>
           <label data-backend="yolo">YOLO26-L<input name="yolo_weights" value="{{ models.yolo }}"></label>
           <label data-backend="rfdetr">RF-DETR Large<input name="rfdetr_weights" value="{{ models.rfdetr }}"></label>
+          <label data-backend="center">HoloD3 Center<input name="center_weights" value="{{ models.center }}"></label>
           <label>Primary depth scorer<input name="depth_primary_weights" value="{{ models.depth_primary }}"></label>
           <label>Fallback depth scorer<input name="depth_fallback_weights" value="{{ models.depth_fallback }}"></label>
           <label>Diameter regressor<input name="diameter_weights" value="{{ models.diameter }}"></label>

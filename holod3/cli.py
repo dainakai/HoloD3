@@ -33,7 +33,7 @@ def _detector_config(args: argparse.Namespace) -> PipelineConfig:
     weights = args.detector_weights
     if getattr(args, "yolo_weights", None) is not None:
         if backend != "yolo":
-            raise ValueError("--yolo-weights requires YOLO. Use --detector-weights for RF-DETR.")
+            raise ValueError("--yolo-weights requires YOLO. Use --detector-weights for other detectors.")
         weights = args.yolo_weights
     return config.with_detector(backend, weights=weights)
 
@@ -56,7 +56,7 @@ def _config_with_cli_overrides(args: argparse.Namespace) -> PipelineConfig:
         runtime_changes["device"] = args.device
     if getattr(args, "yolo_device", None) is not None:
         runtime_changes["yolo_device"] = args.yolo_device
-    elif config.detection.backend == "rfdetr" and args.device is not None:
+    elif config.detection.backend != "yolo" and args.device is not None:
         runtime_changes["yolo_device"] = args.device
     if getattr(args, "depth_backend", None) is not None:
         runtime_changes["depth_model_backend"] = args.depth_backend

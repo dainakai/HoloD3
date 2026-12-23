@@ -318,6 +318,9 @@ def main() -> None:
         *overwrite,
     ]
     roi_cmd.append("--bbox-fallback" if args.bbox_fallback else "--no-bbox-fallback")
+    roi_center = "detector" if args.detector == "center" else "contrast"
+    if roi_center == "detector":
+        roi_cmd.extend(["--roi-center", roi_center])
     if args.direct_roi_track_ids:
         roi_cmd.append("--assign-track-ids")
     if args.roi_stream_csv_writes:
@@ -355,6 +358,7 @@ def main() -> None:
             "raw_detections_csv": portable_path(raw_csv, run_dir=run_dir),
             "measured_roi_csv": portable_path(measured_csv, run_dir=run_dir),
             "detector": args.detector,
+            "minip_roi_center": roi_center,
             "model_artifacts": model_artifacts,
             "steps": steps,
             "elapsed_sec": time.perf_counter() - started,
@@ -516,6 +520,7 @@ def main() -> None:
             "diameter_min_bbox_side_um": float(args.hybrid_min_bbox_side_um),
         },
         "detector": args.detector,
+        "minip_roi_center": roi_center,
         "model_artifacts": model_artifacts,
         "performance_options": {
             f"{args.detector}_batch_size": int(args.detector_batch_size),

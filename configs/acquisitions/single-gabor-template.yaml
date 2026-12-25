@@ -2,6 +2,8 @@ schema_version: 1
 name: my-single-gabor-acquisition
 description: Replace this text with a stable description of the acquisition.
 mode: single_gabor
+# To try the dual-camera-trained estimator, pass --phase-overlap to holod3 infer.
+# Keep a single input and zero phase retrieval iterations in either case.
 
 frames:
   primary_holograms: holograms

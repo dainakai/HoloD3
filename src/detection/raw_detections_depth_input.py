@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import math
 import os
@@ -10,7 +11,9 @@ import queue
 import re
 import threading
 import time
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -85,16 +88,23 @@ class AsyncCsvRowsWriter:
         except BaseException as exc:  # noqa: BLE001
             self.error = exc
 
+    def _enqueue(self, rows: list[dict[str, Any]] | None) -> None:
+        # A disk error can stop the writer with a full queue.
+        while self.error is None:
+            try:
+                self.queue.put(rows, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+        raise RuntimeError("ROI CSV writer thread failed") from self.error
+
     def write_rows(self, rows: list[dict[str, Any]]) -> None:
-        if not rows:
-            return
-        if self.error is not None:
-            raise RuntimeError("ROI CSV writer thread failed") from self.error
-        self.queue.put(rows)
+        if rows:
+            self._enqueue(rows)
 
     def close(self) -> float:
         started = time.perf_counter()
-        self.queue.put(None)
+        self._enqueue(None)
         self.thread.join()
         if self.error is not None:
             raise RuntimeError("ROI CSV writer thread failed") from self.error
@@ -237,6 +247,33 @@ def component_for_particle(
     return best
 
 
+def _roi_percentile(values: np.ndarray, percentile: float) -> float:
+    """Linear percentile of a non-empty, finite uint8 or float32 ROI, without sorting the image."""
+    position = (values.size - 1) * (percentile / 100.0)
+    lower = int(position)
+    upper = math.ceil(position)
+    data = np.partition(values, (lower, upper), axis=None)
+    a, b = data[lower], data[upper]
+    fraction = position - lower
+    # Keep NumPy's scalar promotion and interpolate from the closer endpoint.
+    # Rounding at the contrast threshold can otherwise change a whole component.
+    if fraction >= 0.5:
+        return float(b - (b - a) * (1.0 - fraction))
+    return float(a + (b - a) * fraction)
+
+
+def _core_pixels(darkness: np.ndarray, cx: float, cy: float, radius: float) -> np.ndarray:
+    """Evaluate the circular mask only in its bounding box, including the boundary."""
+    x0, y0 = max(0, math.floor(cx - radius)), max(0, math.floor(cy - radius))
+    x1 = min(darkness.shape[1], math.ceil(cx + radius) + 1)
+    y1 = min(darkness.shape[0], math.ceil(cy + radius) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return np.empty(0, dtype=darkness.dtype)
+    dx = np.arange(x0, x1) - cx
+    dy = np.arange(y0, y1) - cy
+    return darkness[y0:y1, x0:x1][np.hypot(dx, dy[:, None]) <= radius]
+
+
 def measure_particle(gray: np.ndarray, x1: float, y1: float, x2: float, y2: float, xc: float, yc: float):
     h, w = gray.shape[:2]
     bw = max(1.0, x2 - x1)
@@ -261,15 +298,14 @@ def measure_particle(gray: np.ndarray, x1: float, y1: float, x2: float, y2: floa
     local_cx = xc - rx1
     local_cy = yc - ry1
 
-    yy, xx = np.indices(blur.shape)
-    rr = np.hypot(xx - local_cx, yy - local_cy)
-    background = float(np.percentile(blur, CONTRAST_AREA_BG_PERCENTILE))
-    darkness = np.clip(background - blur.astype(np.float32), 0.0, None)
-    core = darkness[rr <= max(2.0, bbox_diameter_px * CONTRAST_AREA_CORE_RADIUS_SCALE)]
+    background = _roi_percentile(blur, CONTRAST_AREA_BG_PERCENTILE)
+    darkness = background - blur.astype(np.float32)
+    np.maximum(darkness, 0.0, out=darkness)
+    core = _core_pixels(darkness, local_cx, local_cy, max(2.0, bbox_diameter_px * CONTRAST_AREA_CORE_RADIUS_SCALE))
     if core.size == 0:
         return bbox_diameter_px, xc, yc, rx1, ry1, rx2, ry2, "bbox_fallback_no_core", np.nan, 0
 
-    peak = float(np.percentile(core, CONTRAST_AREA_PEAK_PERCENTILE))
+    peak = _roi_percentile(core, CONTRAST_AREA_PEAK_PERCENTILE)
     if peak <= 1e-6:
         return bbox_diameter_px, xc, yc, rx1, ry1, rx2, ry2, "bbox_fallback_no_contrast", np.nan, 0
 
@@ -314,7 +350,115 @@ def flush_roifeat_batch(
     batch.clear()
 
 
-def build_depth_input(args: argparse.Namespace) -> None:
+def _read_batches(path: Path, offsets: Iterable[int] | None) -> Iterator[pd.DataFrame]:
+    if offsets is None:
+        yield pd.read_csv(path)
+        return
+    # The detector always emits complete, ordered frames. Reading their CSV
+    # bytes through pandas preserves the standalone stage's float conversion.
+    start = 0
+    for stop in offsets:
+        with path.open("rb") as stream:
+            if start == 0:
+                header = stream.readline()
+                start = len(header)
+            if stop < start:
+                raise ValueError("Detector CSV offsets went backwards")
+            if stop == start:  # batch with no detections
+                continue
+            stream.seek(start)
+            data = stream.read(stop - start)
+            if len(data) != stop - start:
+                raise EOFError("Incomplete detector batch")
+        start = stop
+        yield pd.read_csv(io.BytesIO(header + data))
+
+
+def _filtered_batches(args: argparse.Namespace, offsets: Iterable[int] | None) -> Iterator[pd.DataFrame]:
+    for df in _read_batches(args.raw_csv, offsets):
+        required = {"frame", "file", "conf", "x1", "y1", "x2", "y2", "xc", "yc", "w", "h", "img_w", "img_h"}
+        missing = sorted(required - set(df.columns))
+        if missing:
+            raise RuntimeError(f"{args.raw_csv} is missing required columns: {missing}")
+        df = df[df["conf"] >= args.min_conf].copy()
+        if args.start_frame is not None:
+            df = df[df["frame"] >= args.start_frame].copy()
+        if args.end_frame is not None:
+            df = df[df["frame"] <= args.end_frame].copy()
+        if df.empty:
+            continue
+
+        if "raw_det_id" in df.columns:
+            order_col = "raw_det_id"
+        elif "raw_row_id" in df.columns:
+            order_col = "raw_row_id"
+        elif "row_id" in df.columns:
+            order_col = "row_id"
+        else:
+            df["_input_order"] = np.arange(len(df), dtype=np.int64)
+            order_col = "_input_order"
+        yield df.sort_values(["frame", order_col]).reset_index(drop=True)
+
+
+def _loaded_groups(
+    df: pd.DataFrame, args: argparse.Namespace, image_map: dict[str, Path],
+    executor: ThreadPoolExecutor | None, *, progress: bool,
+) -> Iterator[tuple[pd.DataFrame, np.ndarray]]:
+    groups = list(df.groupby("file", sort=False))
+    prefetch_frames = max(1, int(args.image_prefetch_frames))
+    futures: dict[int, Future[np.ndarray]] = {}
+
+    def image_path_for(file_name: str) -> Path:
+        img_path = image_map.get(str(file_name))
+        if img_path is None:
+            raise FileNotFoundError(f"Image not found for file={file_name} in {args.image_dir}")
+        return img_path
+
+    def submit_until(next_index: int) -> None:
+        if executor is None:
+            return
+        stop = min(len(groups), next_index + prefetch_frames)
+        for idx in range(next_index, stop):
+            if idx not in futures:
+                futures[idx] = executor.submit(load_gray_image, image_path_for(str(groups[idx][0])))
+
+    submit_until(0)
+    for index, (file_name, group) in enumerate(tqdm(groups, desc="raw ROI measure", unit="frame", disable=not progress)):
+        submit_until(index + 1)
+        gray = load_gray_image(image_path_for(str(file_name))) if executor is None else futures.pop(index).result()
+        yield group, gray
+
+
+def overlap_detection(detect: Callable[[Callable[[int], None]], None], argv: list[str]) -> None:
+    """Run CPU measurements behind the detector. The queue holds byte offsets only."""
+    args = parse_args(argv)
+    if args.roifeat_output:
+        raise ValueError("Overlapping detection does not support ROI feature inference")
+    offsets: queue.SimpleQueue[int | None] = queue.SimpleQueue()
+    finished = threading.Event()
+
+    def completed_batches() -> Iterator[int]:
+        yield from iter(offsets.get, None)
+        if not finished.is_set():
+            raise RuntimeError("Detection interrupted")
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="roi-measure") as pool:
+        worker = pool.submit(build_depth_input, args, offsets=completed_batches())
+
+        def publish(offset: int) -> None:
+            if worker.done():
+                worker.result()
+            offsets.put(offset)
+
+        try:
+            detect(publish)
+            finished.set()
+        finally:
+            offsets.put(None)
+        worker.result()
+
+
+def build_depth_input(args: argparse.Namespace, *, offsets: Iterable[int] | None = None) -> None:
     t0 = time.perf_counter()
     out_csv = args.out_csv
     ensure_dir(out_csv.parent)
@@ -323,30 +467,11 @@ def build_depth_input(args: argparse.Namespace) -> None:
     if args.roifeat_output and args.roifeat_output.exists() and not args.overwrite:
         raise FileExistsError(f"{args.roifeat_output} exists. Use --overwrite.")
 
-    df = pd.read_csv(args.raw_csv)
-    required = {"frame", "file", "conf", "x1", "y1", "x2", "y2", "xc", "yc", "w", "h", "img_w", "img_h"}
-    missing = sorted(required - set(df.columns))
-    if missing:
-        raise RuntimeError(f"{args.raw_csv} is missing required columns: {missing}")
-    df = df[df["conf"] >= args.min_conf].copy()
-    if args.start_frame is not None:
-        df = df[df["frame"] >= args.start_frame].copy()
-    if args.end_frame is not None:
-        df = df[df["frame"] <= args.end_frame].copy()
-    if df.empty:
+    batches = _filtered_batches(args, offsets)
+    first = next(batches, None)
+    if first is None:
         raise RuntimeError("No rows left after filtering")
-
-    if "raw_det_id" in df.columns:
-        order_col = "raw_det_id"
-    elif "raw_row_id" in df.columns:
-        order_col = "raw_row_id"
-    elif "row_id" in df.columns:
-        order_col = "row_id"
-    else:
-        df["_input_order"] = np.arange(len(df), dtype=np.int64)
-        order_col = "_input_order"
-    df = df.sort_values(["frame", order_col]).reset_index(drop=True)
-
+    frames: set[int] = set()
     image_map = build_image_map(args.image_dir)
     model = None
     features: list[np.ndarray] = []
@@ -357,7 +482,7 @@ def build_depth_input(args: argparse.Namespace) -> None:
             raise ValueError("--roifeat-weights is required when --roifeat-output is set.")
         model = load_roifeat_model(args.roifeat_weights, device)
 
-    source_cols = [c for c in df.columns if c != "row_id"]
+    source_cols = [c for c in first.columns if c != "row_id"]
     extra_cols = [
         "row_id",
         "diameter_px",
@@ -389,37 +514,16 @@ def build_depth_input(args: argparse.Namespace) -> None:
         direct_writer = csv.DictWriter(direct_csv, fieldnames=fieldnames)
         direct_writer.writeheader()
 
-    groups = list(df.groupby("file", sort=False))
     prefetch_workers = max(0, int(args.image_prefetch_workers))
-    prefetch_frames = max(1, int(args.image_prefetch_frames))
     executor = ThreadPoolExecutor(max_workers=prefetch_workers, thread_name_prefix="roi-image-prefetch") if prefetch_workers > 0 else None
-    futures: dict[int, Future[np.ndarray]] = {}
 
-    def image_path_for(file_name: str) -> Path:
-        img_path = image_map.get(str(file_name))
-        if img_path is None:
-            raise FileNotFoundError(f"Image not found for file={file_name} in {args.image_dir}")
-        return img_path
-
-    def submit_until(next_index: int) -> None:
-        if executor is None:
-            return
-        stop = min(len(groups), next_index + prefetch_frames)
-        for idx in range(next_index, stop):
-            if idx not in futures:
-                futures[idx] = executor.submit(load_gray_image, image_path_for(str(groups[idx][0])))
+    def loaded_frames() -> Iterator[tuple[pd.DataFrame, np.ndarray]]:
+        for df in chain((first,), batches):
+            frames.update(df["frame"].unique())
+            yield from _loaded_groups(df, args, image_map, executor, progress=offsets is None)
 
     try:
-        submit_until(0)
-        for group_index, (file_name, group) in enumerate(
-            tqdm(groups, desc="raw ROI measure", unit="frame")
-        ):
-            submit_until(group_index + 1)
-            if executor is None:
-                gray = load_gray_image(image_path_for(str(file_name)))
-            else:
-                gray = futures.pop(group_index).result()
-
+        for group, gray in loaded_frames():
             frame_rows: list[dict[str, Any]] = []
             for row in group.itertuples(index=False):
                 raw = row._asdict()
@@ -471,11 +575,10 @@ def build_depth_input(args: argparse.Namespace) -> None:
     finally:
         if executor is not None:
             executor.shutdown(wait=True, cancel_futures=True)
-
-    if writer is not None:
-        csv_writer_close_sec = writer.close()
-    if direct_csv is not None:
-        direct_csv.close()
+        if writer is not None:
+            csv_writer_close_sec = writer.close()
+        if direct_csv is not None:
+            direct_csv.close()
 
     if model is not None:
         flush_roifeat_batch(model, feature_batch, features, device)
@@ -491,9 +594,9 @@ def build_depth_input(args: argparse.Namespace) -> None:
         "out_csv": str(out_csv),
         "roifeat_output": str(args.roifeat_output) if args.roifeat_output else None,
         "rows": int(row_count),
-        "frame_min": int(df["frame"].min()),
-        "frame_max": int(df["frame"].max()),
-        "frame_count": int(df["frame"].nunique()),
+        "frame_min": int(min(frames)),
+        "frame_max": int(max(frames)),
+        "frame_count": len(frames),
         "min_conf": float(args.min_conf),
         "bbox_fallback_enabled": bool(args.bbox_fallback),
         "bbox_fallback_rows": int(bbox_fallback_count),
@@ -510,7 +613,7 @@ def build_depth_input(args: argparse.Namespace) -> None:
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Create fused learned-depth input directly from YOLO raw detections.")
     p.add_argument("--raw-csv", type=Path, required=True)
     p.add_argument("--image-dir", type=Path, required=True)
@@ -538,11 +641,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--image-prefetch-frames", type=int, default=16, help="Maximum ROI image frames to keep queued ahead.")
     p.add_argument("--stream-csv-writes", action="store_true", help="Write ROI rows from a background thread.")
     p.add_argument("--stream-write-queue-size", type=int, default=8)
-    return p.parse_args()
+    return p.parse_args(argv)
 
 
-def main() -> None:
-    build_depth_input(parse_args())
+def main(argv: list[str] | None = None) -> None:
+    build_depth_input(parse_args(argv))
 
 
 if __name__ == "__main__":

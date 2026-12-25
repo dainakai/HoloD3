@@ -8,7 +8,9 @@ uv run holod3 fetch-models --scope production
 uv run holod3 web
 ```
 
-Open <http://127.0.0.1:7860>. The server defaults to `portable-torch` and the included experimental acquisition.
+Open <http://127.0.0.1:7860>. The server opens with the experimental acquisition and **Phase overlap** set to **Auto**. Each job selects `phase-overlap-i56` for compatible dual-camera phase retrieval with installed weights and `portable-torch` otherwise. **On** enables the updated estimator for either mode, including single Gabor. **Off** selects `portable-torch`. Starting the server with an explicit preset pins that preset and hides this selector.
+
+The job result reports its effective preset and a warning for single Gabor. The supplied weights were trained on dual-camera data. See [model files and optical requirements](inference.md#phase-overlap-presets).
 
 The UI has no user accounts, authentication, or path sandbox. It can read paths visible to the HoloD3 process and execute GPU work. Detector checkpoints can contain executable pickle data, so use only checkpoints you created or obtained from a trusted source. Keep the default loopback binding. Do not use `--host 0.0.0.0` on an untrusted network.
 
@@ -29,7 +31,7 @@ This route runs only the detector. It cannot infer depth or diameter from a MinI
 1. Leave **Acquisition YAML** set to the included `data/demo/experimental/acquisition.yaml` path.
 2. Leave **Output directory** empty for a unique timestamped directory below `runs/web/`, or enter a new path.
 3. Keep **Frame limit** at `1` for a quick check. Enter `0` for all six demo frames.
-4. Leave all three fallback controls enabled to match the validated production policy.
+4. Leave the fallback controls unchanged. Depth routing applies only to the original depth models.
 5. Leave the four checkpoint paths unchanged.
 6. Select **Start full pipeline**.
 7. The page polls the background job and shows `queued`, `running`, `complete`, or `failed` with a message.
@@ -49,6 +51,8 @@ uv run holod3 validate-acquisition my-acquisition/acquisition.yaml
 Enter the resulting YAML path in **Acquisition YAML**. The YAML supplies image directories, optics, calibration, holography mode, and optional transforms; the Web form does not duplicate those scientific parameters.
 
 ## Custom checkpoints
+
+Under **Auto**, leave depth and diameter fields empty to use the selected preset. A custom depth or diameter path selects the original pipeline. A detector override alone keeps automatic selection.
 
 Expand **Model checkpoint paths** and enter server-visible paths for any or all of:
 

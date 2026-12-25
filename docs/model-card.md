@@ -29,7 +29,7 @@ The detector expects grayscale MinIP values clipped from `[0, 75]` and scaled to
 
 ## Depth scorers
 
-Both depth checkpoints are compact pairwise FocusScoreNet models that score 64×64 reconstructed particle crops with diameter scalar conditioning. The full pipeline computes a score at every selected slice and takes a global argmax.
+Both depth checkpoints are compact pairwise FocusScoreNet models that score 64×64 reconstructed particle crops with diameter scalar conditioning. The original presets compute a score at every selected slice and take a global argmax. The [experimental presets](refinement.md) combine the primary score with a radial contrast measurement and a local optical focus search.
 
 The primary scorer was trained on 104,172 crop rows / 5,200 particles with frame-separated validation and robustness augmentation. Recorded selected-checkpoint validation argmax MAE was `89.28 µm`; the recorded worst diameter-bin MAE was `277.97 µm`.
 
@@ -37,11 +37,21 @@ The fallback scorer was trained on 30,600 crop rows / 1,600 particles using the 
 
 The optional router applies the fallback scorer only to rows with a fallback conditioning measurement and diameter at most `75 µm`. The CSV records which scorer selected each result.
 
+The experimental [phase-mask comparison](radial-depth.md#comparing-alternative-foci) chooses among separated depth peaks. A comparison is labelled only when the particles have a fixed one-to-one match within 8 px and exactly one candidate is within 800 µm of the matched depth. The training set contains 512 new simulated frame pairs. Another 128 frame pairs were used to choose the policy, followed by a separate check on 128 frame pairs. The model can switch peaks for unmatched detections as well. Its margin has no probability calibration or physical ground truth on the experimental demo.
+
+The optional [frame correction](radial-depth.md#optional-estimates-using-all-detections-in-a-frame) uses all detections in the current image and returns separate depth and diameter estimates. It was fitted on 512 further simulated frame pairs, selected on 128 and checked on a separate 128. On the latter 38,467 matches, depth MAE changed from 83.19 to 82.91 µm and diameter MAE from 1.288 to 1.267 µm. In a separate development run with simulated camera shifts and noise, diameter errors above 20 µm increased from 97 to 99 across 21,110 matches despite lower mean error. Check the tails when changing acquisition conditions. The experimental demo has no independent depth or diameter labels.
+
+The optional [rim correction](radial-depth.md#optional-estimates-at-the-particle-rim) uses 512 simulated frame pairs for fitting and 128 for selection. These are the same training and selection scenes as for focus comparison. The training crops come from the axial correction stage, before the comparator switches peaks. A separate check after focus comparison on the 38,467 matches above yielded depth MAE of 82.48 µm and diameter MAE of 1.173 µm. Diameter errors above 20 µm numbered 148 with the comparator alone, 143 with frame correction and 146 with rim correction. These comparisons use simulated scenes within the training study. Physical accuracy on other sensors remains unverified.
+
 ## Diameter regressor
 
 The packaged SliceDiamModel combines 7,680 focused-domain and 6,400 dense-domain reconstructed crops. It predicts log diameter and uncertainty at the depth-selected slice. The selected artifact was epoch 52. Recorded validation MAE was `1.1269 µm`, and the recorded weighted checkpoint-selection score was `1.133`.
 
 An optional safety rule replaces a severe learned underprediction with contrast-area diameter when the average detector-box side is at least `250 µm` and the learned diameter is below `0.35 × box side`.
+
+The experimental AreaDiameterNet predicts a soft area and converts it to a circular diameter. Its training target assumes circular particles sampled at 10 µm per pixel. The [training recipe and test results](refinement.md) cover its separate checkpoint, uncertainty calibration and limitations.
+
+The experimental [PhaseAreaDiameterNet](radial-depth.md#phase-aware-particle-diameter) adds the aligned complex field from the same estimated focal plane to the area model. It requires a complex depth checkpoint and Torch inference. Its uncertainty is estimated for the diameter prediction at the selected focus. Large depth errors and detections without a matching particle require special care, particularly in crowded scenes.
 
 ## Domain and limitations
 

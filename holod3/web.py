@@ -15,6 +15,7 @@ import numpy as np
 from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
 
+from holod3.acquisition import GABOR_MODEL_WARNING, AcquisitionConfig
 from holod3.config import PipelineConfig, repository_root, resolve_asset_path
 from holod3.detector import ParticleDetector
 from holod3.pipeline import HoloD3Pipeline
@@ -82,8 +83,13 @@ def create_app(
     detector: ParticleDetector | None = None,
     pipeline: HoloD3Pipeline | None = None,
     run_root: str | Path = "runs/web",
+    device: str | None = None,
 ) -> Flask:
+    automatic = config is None and pipeline is None
     selected = config or PipelineConfig.preset("portable-torch")
+    if device is not None:
+        selected = selected.with_runtime(device=device, yolo_device=device)
+    preset = "auto" if automatic else selected.preset_name
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
     app.config["JSON_SORT_KEYS"] = False
@@ -109,7 +115,8 @@ def create_app(
         sample_image = sample_data / "minip" / "005302.png"
         return render_template(
             "index.html",
-            preset=selected.preset_name,
+            preset=preset,
+            automatic=automatic,
             sample_acquisition=str(sample_acquisition),
             sample_image=str(sample_image),
             fallback=asdict(selected.fallbacks),
@@ -118,7 +125,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> Any:
-        return jsonify({"ok": True, "preset": selected.preset_name})
+        return jsonify({"ok": True, "preset": preset})
 
     @app.post("/api/detect")
     def detect_route() -> Any:
@@ -174,13 +181,6 @@ def create_app(
             return jsonify({"error": "limit must be an integer; use 0 for all frames."}), 400
         if limit < 0:
             return jsonify({"error": "limit must be zero or greater."}), 400
-        job_config = selected.with_fallbacks(
-            minip_bbox=_bool(payload.get("bbox_fallback"), selected.fallbacks.minip_bbox),
-            depth_router=_bool(payload.get("depth_router"), selected.fallbacks.depth_router),
-            diameter_underprediction=_bool(
-                payload.get("diameter_fallback"), selected.fallbacks.diameter_underprediction
-            ),
-        )
         model_overrides = {
             field: str(payload.get(form_name, "")).strip()
             for form_name, field in {
@@ -191,6 +191,34 @@ def create_app(
             }.items()
             if str(payload.get(form_name, "")).strip()
         }
+        job_config = selected
+        domain_warning = None
+        choice = str(payload.get("phase_overlap", "auto")).lower()
+        options = {"auto": None, "on": True, "off": False, "true": True, "false": False}
+        if choice not in options or (not automatic and choice != "auto"):
+            return jsonify({"error": "Select auto, on or off. A pinned pipeline only accepts auto."}), 400
+        if automatic:
+            phase_overlap = options[choice]
+            if phase_overlap is None and model_overrides.keys() - {"yolo"}:
+                phase_overlap = False
+            try:
+                acq = AcquisitionConfig.load(acquisition)
+                job_config = PipelineConfig.for_acquisition(
+                    acq, phase_overlap=phase_overlap, fallback="portable-torch",
+                )
+                if device is not None:
+                    job_config = job_config.with_runtime(device=device, yolo_device=device)
+            except (OSError, ValueError) as error:
+                return jsonify({"error": str(error)}), 400
+            if acq.mode == "single_gabor":
+                domain_warning = GABOR_MODEL_WARNING
+        fallbacks = job_config.fallbacks
+        job_config = job_config.with_fallbacks(
+            minip_bbox=_bool(payload.get("bbox_fallback"), fallbacks.minip_bbox),
+            depth_router=job_config.reconstruction.depth_scorer == "focus"
+            and _bool(payload.get("depth_router"), fallbacks.depth_router),
+            diameter_underprediction=_bool(payload.get("diameter_fallback"), fallbacks.diameter_underprediction),
+        )
         if model_overrides:
             job_config = job_config.with_models(**model_overrides)
         if app.extensions["holod3_pipeline_injected"] and job_config != selected:
@@ -232,6 +260,8 @@ def create_app(
                     status="complete",
                     message="Pipeline completed.",
                     result={
+                        "preset": job_config.preset_name,
+                        "model_domain_warning": domain_warning,
                         "particles_csv": _display_path(result.particles_csv),
                         "summary_json": _display_path(result.summary_json),
                         "visualization_html": _display_path(result.visualization_html),

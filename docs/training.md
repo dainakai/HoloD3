@@ -110,6 +110,18 @@ Both models learn pairwise focus-nearness scores from 64×64 reconstructed crops
 - Centre shifts up to 4 pixels and geometric/photometric augmentation enabled.
 - Selection score weights overall, large, and very-large validation MAE by 0.50/0.30/0.20.
 
+## Experimental models
+
+For the experimental two-stage depth model, follow the [radial ranker and complex-field refiner instructions](radial-depth.md#train-on-a-labelled-acquisition). Keep disjoint training frames for each stage.
+
+For diameter fitting on the complex focal field, use the [phase diameter training guide](radial-depth.md#train-the-phase-diameter-model-or-the-axial-correction). It covers crop reconstruction, frame separation, warm starts and validation.
+
+The [focus comparator](radial-depth.md#train-the-optional-focus-comparison-model) and [frame correction](radial-depth.md#train-the-optional-frame-correction) each use fresh dual-camera scenes. The experimental training examples work with your own simulations. Their data and checkpoints are separate from the archived production training ledger.
+
+The [rim correction trainer](radial-depth.md#train-the-optional-rim-correction) reuses the frozen axial crops and matching detection tables. It verifies the camera and profile hashes before fitting the two residuals.
+
+For the separate compact area estimator and the optional rotation correction, use the [refinement training and evaluation commands](refinement.md). The production ledger continues to reproduce the original checkpoints.
+
 ## Evaluation stage
 
 The evaluation stage:

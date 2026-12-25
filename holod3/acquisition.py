@@ -9,6 +9,7 @@ file, which makes a complete acquisition directory movable as one unit.
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
@@ -19,6 +20,11 @@ import numpy as np
 import yaml
 
 HolographyMode = Literal["dual_phase_retrieval", "single_gabor"]
+GABOR_MODEL_WARNING = (
+    "Single-Gabor uses one intensity image with zero initial phase. "
+    "The supplied depth and diameter models were trained on dual-camera phase retrieval; "
+    "single-Gabor accuracy is not validated."
+)
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
 
@@ -244,6 +250,22 @@ class AcquisitionConfig:
     def distortion_coefficients_path(self) -> Path | None:
         return self.resolve_path(self.calibration.secondary_distortion_coefficients)
 
+    @property
+    def effective_phase_retrieval_iterations(self) -> int:
+        """Single Gabor always bypasses retrieval, even with inherited dual-camera settings."""
+        return self.reconstruction.phase_retrieval_iterations if self.mode == "dual_phase_retrieval" else 0
+
+    def validate_camera_mode(self) -> None:
+        if self.mode not in {"dual_phase_retrieval", "single_gabor"}:
+            raise ValueError("mode must be dual_phase_retrieval or single_gabor")
+        if self.mode == "dual_phase_retrieval":
+            if not self.frames.secondary_holograms:
+                raise ValueError("dual_phase_retrieval requires frames.secondary_holograms")
+            if self.optics.phase_retrieval_distance_um is None:
+                raise ValueError("dual_phase_retrieval requires optics.phase_retrieval_distance_um")
+        if self.mode == "single_gabor" and self.frames.secondary_holograms is not None:
+            raise ValueError("single_gabor accepts one hologram directory; omit frames.secondary_holograms")
+
     def validate_schema(self) -> None:
         self.background_removal.validate()
         if self.background_removal.enabled and self.frames.minip is not None:
@@ -255,15 +277,7 @@ class AcquisitionConfig:
             raise ValueError(f"Unsupported acquisition schema_version: {self.schema_version}")
         if not self.name.strip():
             raise ValueError("name must not be empty")
-        if self.mode not in {"dual_phase_retrieval", "single_gabor"}:
-            raise ValueError("mode must be dual_phase_retrieval or single_gabor")
-        if self.mode == "dual_phase_retrieval":
-            if not self.frames.secondary_holograms:
-                raise ValueError("dual_phase_retrieval requires frames.secondary_holograms")
-            if self.optics.phase_retrieval_distance_um is None:
-                raise ValueError("dual_phase_retrieval requires optics.phase_retrieval_distance_um")
-        if self.mode == "single_gabor" and self.frames.secondary_holograms is not None:
-            raise ValueError("single_gabor accepts one hologram directory; omit frames.secondary_holograms")
+        self.validate_camera_mode()
         positive = {
             "optics.wavelength_um": self.optics.wavelength_um,
             "optics.pixel_pitch_um": self.optics.pixel_pitch_um,
@@ -304,17 +318,22 @@ class AcquisitionConfig:
     def _image_map(directory: Path, label: str) -> dict[str, Path]:
         if not directory.is_dir():
             raise FileNotFoundError(f"{label} directory does not exist: {directory}")
-        paths = sorted(
-            (path for path in directory.iterdir() if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES),
-            key=lambda path: _natural_key(path.name),
-        )
-        if not paths:
-            raise FileNotFoundError(f"{label} directory contains no supported images: {directory}")
         by_stem: dict[str, Path] = {}
-        for path in paths:
-            if path.stem in by_stem:
-                raise ValueError(f"{label} has duplicate image stem {path.stem!r}: {directory}")
-            by_stem[path.stem] = path
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                stem, _, extension = entry.name.rpartition(".")
+                if not stem or f".{extension.lower()}" not in IMAGE_SUFFIXES:
+                    continue
+                path = Path(entry.path)
+                # Reuse the directory's file type. Keep Path's handling of broken or cyclic links.
+                is_file = path.is_file() if entry.is_symlink() else entry.is_file()
+                if not is_file:
+                    continue
+                if stem in by_stem:
+                    raise ValueError(f"{label} has duplicate image stem {stem!r}: {directory}")
+                by_stem[stem] = path
+        if not by_stem:
+            raise FileNotFoundError(f"{label} directory contains no supported images: {directory}")
         return by_stem
 
     def frame_records(self, *, require_minip: bool = False) -> list[FrameRecord]:
@@ -347,6 +366,9 @@ class AcquisitionConfig:
 
         self.load_distortion_coefficients()
 
+        # Only the primary camera sets frame order. Preserve the filename tie-break
+        # for stems with identical natural keys, such as "1" and "01".
+        names = sorted(primary, key=lambda stem: _natural_key(primary[stem].name))
         return [
             FrameRecord(
                 stem=stem,
@@ -354,7 +376,7 @@ class AcquisitionConfig:
                 secondary=secondary[stem] if secondary is not None else None,
                 minip=minip[stem] if minip is not None else None,
             )
-            for stem in sorted(primary, key=_natural_key)
+            for stem in sorted(names, key=_natural_key)
         ]
 
     def load_distortion_coefficients(self) -> np.ndarray | None:

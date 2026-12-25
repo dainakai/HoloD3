@@ -93,6 +93,8 @@ y_um = y_px * pixel_pitch_um
 
 The calibration is applied after the secondary image transforms and before phase retrieval.
 
+For square images up to 2,048 pixels on a side, loader threads share the most recent calibration map. It uses the image size and all 12 coefficients as its key. A 1,024 × 1,024 map takes 9 MiB on a 64-bit host. The map contains one-based coordinates converted to array indices and a mask for positions outside the sensor. Each frame supplies its own mean intensity for those positions. The cache holds no image values. Larger images use the same coordinate rule without retaining a map.
+
 ## Temporal background removal
 
 Set `background_removal.enabled: true` for raw 8-bit image sequences. Omitted settings default to disabled, so existing acquisitions retain their preprocessing. The setting applies independently to each camera, and supports both dual-camera and single-Gabor sequences. At least two synchronized source frames are required; leave it disabled for an isolated hologram.
@@ -194,7 +196,7 @@ Reported `seg_xc/seg_yc` and `x_um/y_um` use the final transformed-image coordin
 
 ## Single-hologram inline Gabor mode
 
-Use [single-gabor-template.yaml](../configs/acquisitions/single-gabor-template.yaml). The `frames` block contains only `primary_holograms`; `secondary_holograms` and `phase_retrieval_distance_um` must be omitted.
+Use [single-gabor-template.yaml](../configs/acquisitions/single-gabor-template.yaml). Set `frames.primary_holograms` to your image directory, omit `frames.secondary_holograms`, set `optics.phase_retrieval_distance_um` to `null` and keep `reconstruction.phase_retrieval_iterations` at zero. Set `frames.minip: null` to generate projections from these images.
 
 HoloD3 interprets each input as intensity and creates the initial zero-phase complex wavefront:
 
@@ -203,6 +205,8 @@ wavefront = sqrt(max(intensity, 0)) + 0i
 ```
 
 It then uses the same angular-spectrum propagation and slice sampling as dual-camera mode. This is true single-image reconstruction: no duplicate or placeholder second-camera image is read.
+
+Single Gabor keeps the original estimator by default. Add `--phase-overlap` to `holod3 infer` or choose **On** in the Web UI to run [phase overlap](inference.md#phase-overlap-presets) on this same wavefront. Propagation creates complex values at each depth even with zero initial phase. This option does not recover the missing sensor phase.
 
 The packaged learned checkpoints are not Gabor-domain calibrated. Supply domain-matched checkpoints for quantitative work.
 

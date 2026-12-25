@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+csv = ["polars>=1.42.1,<2"]
 gpu = [
     "cuda-python>=13.3.1",
     "nvmath-python>=0.3.0",
@@ -33,6 +34,7 @@ gpu = [
 ]
 train = [
     "matplotlib>=3.10.9",
+    "scikit-learn==1.7.1",
     "scipy>=1.16.0",
 ]
 

@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import shutil
 import sys
 import time
+from functools import partial
+from itertools import chain
 from pathlib import Path
 
-import pandas as pd
 
 def find_repo_root(start: Path) -> Path:
     for path in [start, *start.parents]:
@@ -21,15 +24,24 @@ REPO_ROOT_FOR_IMPORT = find_repo_root(Path(__file__).resolve())
 if str(REPO_ROOT_FOR_IMPORT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT_FOR_IMPORT))
 
-from holod3.acquisition import AcquisitionConfig  # noqa: E402
+from holod3.config import (  # noqa: E402
+    validate_complex_options,
+    validate_focus_comparison,
+    validate_frame_correction,
+    validate_minip_taps,
+    validate_rim_correction,
+)
+from holod3.acquisition import AcquisitionConfig, GABOR_MODEL_WARNING  # noqa: E402
 from holod3.background import prepare_background_holograms  # noqa: E402
-from holod3.reconstruction import prepare_minip_images  # noqa: E402
+from holod3.reconstruction import WavefrontCache, prepare_minip_images  # noqa: E402
 from src.pipeline.runtime import (  # noqa: E402
     DETECTION_DIR,
     REPO_ROOT,
     artifact_fingerprint,
     portable_path,
+    preload_detector_dependency,
     repo_path,
+    run_overlapped_detection,
     run_step,
     sanitize_json_paths,
 )
@@ -49,16 +61,50 @@ def mark_intermediate_metrics(path: Path, *, retained: bool) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _csv_line(fields: list[str]) -> str:
+    """Use CSV quoting for CR and LF while keeping the pipeline's LF record terminator."""
+    buf = io.StringIO(newline="")
+    csv.writer(buf).writerow(fields)
+    return buf.getvalue().removesuffix("\r\n") + "\n"
+
+
 def add_checkpoint_provenance(csv_path: Path, artifacts: dict[str, dict[str, object]]) -> None:
-    frame = pd.read_csv(csv_path)
+    """Append constant checkpoint fields without parsing or rounding the measured numbers again."""
+    values = {}
     for role, record in artifacts.items():
         prefix = f"{role}_checkpoint"
-        frame[f"{prefix}_id"] = str(record["id"])
-        frame[f"{prefix}_sha256"] = str(record["sha256"])
-        frame[f"{prefix}_bytes"] = int(record["bytes"])
+        values[f"{prefix}_id"] = str(record["id"])
+        values[f"{prefix}_sha256"] = str(record["sha256"])
+        values[f"{prefix}_bytes"] = str(int(record["bytes"]))
+    if not values:
+        return
     temporary = csv_path.with_name(f".{csv_path.name}.provenance.tmp")
-    frame.to_csv(temporary, index=False)
-    temporary.replace(csv_path)
+    output = temporary.open("x", encoding="utf-8", newline="")
+    try:
+        with output as destination, csv_path.open(encoding="utf-8", newline="") as source:
+            header = next(csv.reader(source, strict=True), None)
+            if not header or len(set(header)) != len(header):
+                raise ValueError("Expected a nonempty CSV header with distinct columns")
+            replacements = {i: values[k] for i, k in enumerate(header) if k in values}
+            extra = [k for k in values if k not in header]
+            tail = [values[k] for k in extra]
+            suffix = "," + _csv_line(tail)
+            destination.write(_csv_line(header + extra))
+            for line in source:
+                # Unquoted records are already serialized. Check their width and copy the original text.
+                if not replacements and '"' not in line and line.count(",") == len(header) - 1:
+                    destination.write(line.rstrip("\r\n") + suffix)
+                    continue
+                # The reader consumes additional physical lines for a quoted multiline field.
+                row = next(csv.reader(chain((line,), source), strict=True))
+                if len(row) != len(header):
+                    raise ValueError("Inconsistent field count in the particle CSV")
+                for i, value in replacements.items():
+                    row[i] = value
+                destination.write(_csv_line(row + tail))
+        temporary.replace(csv_path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def parse_args() -> argparse.Namespace:
@@ -86,6 +132,25 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--yolo-imgsz", type=int, default=1024)
     p.add_argument("--yolo-batch-size", type=int, default=8)
     p.add_argument("--yolo-image-load-workers", type=int, default=4)
+    p.add_argument("--detector-cudnn-benchmark", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--overlap-detection-roi", action="store_true", help="Measure completed batches during inline CUDA detection.")
+    p.add_argument("--inline-stages", action="store_true", help="Share the pipeline process for same-device Torch inference.")
+    p.add_argument("--minip-io-workers", type=int, default=0, help="Overlap MinIP reads and PNG writes with reconstruction.")
+    p.add_argument("--wavefront-cache-mib", type=int, default=0, help="Device memory for inline reuse of camera fields.")
+    p.add_argument(
+        "--minip-interpolation-mib", type=int, default=0,
+        help="GPU buffer budget for --interpolate-minip, in MiB. Zero keeps the 64-field buffer.",
+    )
+    p.add_argument(
+        "--minip-interpolation-taps", type=int, default=32, choices=(32, 56),
+        help="Use 56 for the nonuniform 512-plane schedule. Requires at least 1848 MiB of buffer.",
+    )
+    p.add_argument(
+        "--interpolate-minip", action="store_true",
+        help="Approximate interior MinIP fields with a CUDA filter. May change detector inputs.",
+    )
+    p.add_argument("--fuse-minip-normalization", action="store_true", help="Normalize the CUDA MinIP crop during reduction.")
+    p.add_argument("--fused-radial-reductions", action="store_true", help="Use CUDA radial and local gradient kernels.")
     p.add_argument("--depth-model-backend", choices=["tensorrt", "torch"], default="tensorrt")
     p.add_argument("--depth-batch-size", type=int, default=256)
     p.add_argument("--depth-cuda-graphs", action=argparse.BooleanOptionalAction, default=True)
@@ -97,6 +162,16 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--depth-slice-start", type=int, default=1)
     p.add_argument("--depth-slice-end", type=int, default=0)
     p.add_argument("--depth-slice-step", type=int, default=1)
+    p.add_argument("--local-refinement", action="store_true")
+    p.add_argument("--depth-scorer", choices=["focus", "radial", "complex"], default="focus")
+    p.add_argument("--complex-field-cache-mib", type=int, default=0, help="Field stack limit in MiB (0 streams).")
+    p.add_argument("--complex-max-candidates", type=int, choices=[3, 9, 13], default=3)
+    p.add_argument("--phase-centroids", action="store_true", help="Report diagnostic centres from the phase area mask.")
+    p.add_argument("--rim-correction", type=Path, help="Append estimates from the measured phase mask rim.")
+    p.add_argument("--frame-correction", type=Path, help="Append depth and diameter estimates using all detections per image.")
+    p.add_argument("--focus-comparison", type=Path, help="Compare uncertain foci with a paired phase-mask model.")
+    p.add_argument("--axial-correction", type=Path, help="Optional complex depth residual checkpoint.")
+    p.add_argument("--diameter-calibration", type=Path)
     p.add_argument("--diam-batch-size", type=int, default=512)
     p.add_argument("--diam-model-backend", choices=["tensorrt", "torch"], default="tensorrt")
     p.add_argument("--bbox-fallback", action=argparse.BooleanOptionalAction, default=True)
@@ -115,6 +190,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--roi-image-prefetch-workers", type=int, default=4)
     p.add_argument("--roi-image-prefetch-frames", type=int, default=32)
     p.add_argument("--stream-csv-writes", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--particle-csv-backend", choices=("pandas", "polars"), default="pandas")
     p.add_argument("--stream-write-chunk-frames", type=int, default=50)
     p.add_argument("--stream-write-queue-size", type=int, default=4)
     p.add_argument("--prefetch-holo-workers", type=int, default=4)
@@ -138,13 +214,23 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--keep-intermediate-csv",
         action="store_true",
-        help="Keep large Depth/Diam staging CSVs for debugging. By default they are deleted after particles_3d.csv is complete.",
+        help="Keep intermediate depth and diameter CSVs for debugging. Fused inference skips these writes by default.",
     )
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.particle_csv_backend != "pandas" and not args.fused_final_hybrid:
+        raise ValueError("--particle-csv-backend polars requires --fused-final-hybrid")
+    if args.wavefront_cache_mib < 0:
+        raise ValueError("--wavefront-cache-mib must be non-negative")
+    validate_minip_taps(args.minip_interpolation_taps, args.interpolate_minip)
+    if args.minip_interpolation_mib < 0:
+        raise ValueError("--minip-interpolation-mib must be non-negative")
+    validate_complex_options(args.depth_scorer, args.complex_field_cache_mib, args.complex_max_candidates)
+    if args.fused_radial_reductions and (args.depth_scorer == "focus" or not args.device.startswith("cuda")):
+        raise ValueError("--fused-radial-reductions requires radial or complex depth on a CUDA device")
     acquisition_path = repo_path(args.acquisition_config)
     acquisition = AcquisitionConfig.load(acquisition_path)
     selected_records = acquisition.selected_records(
@@ -157,6 +243,37 @@ def main() -> None:
     depth_checkpoint = repo_path(args.depth_checkpoint)
     depth_fallback_checkpoint = repo_path(args.depth_fallback_checkpoint)
     slice_diam_weights = repo_path(args.slice_diam_weights)
+    calibration = repo_path(args.diameter_calibration) if args.diameter_calibration else None
+    axial_path = repo_path(args.axial_correction) if args.axial_correction is not None else None
+    pair_path = repo_path(args.focus_comparison) if args.focus_comparison is not None else None
+    if pair_path:
+        validate_focus_comparison(
+            axial_path is not None, args.complex_field_cache_mib, args.complex_max_candidates, args.depth_slice_step,
+        )
+    rim_path = repo_path(args.rim_correction) if args.rim_correction is not None else None
+    if rim_path:
+        validate_rim_correction(
+            pair_path is not None, args.diam_model_backend, args.depth_slice_start, args.depth_slice_end,
+        )
+        if acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024:
+            raise ValueError("Rim correction requires 1024 px images and 1024 slices")
+    frame_path = repo_path(args.frame_correction) if args.frame_correction is not None else None
+    if frame_path:
+        validate_frame_correction(
+            pair_path is not None, args.phase_centroids, args.depth_slice_start, args.depth_slice_end,
+        )
+        if acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024:
+            raise ValueError("Frame correction requires 1024 px images and 1024 slices")
+    if axial_path and (args.depth_scorer != "complex" or calibration):
+        raise ValueError("Axial correction requires complex depth without four-view calibration")
+    if frame_path and acquisition.mode == "single_gabor":
+        raise ValueError("Frame correction requires dual-camera phase retrieval")
+    if axial_path and acquisition.mode == "single_gabor":
+        print(f"Warning: {GABOR_MODEL_WARNING}", file=sys.stderr, flush=True)
+    if calibration:
+        from src.diam.calibration import DiameterCalibration
+
+        DiameterCalibration.load(calibration, slice_diam_weights)
     py = sys.executable
 
     model_artifacts = {
@@ -169,6 +286,14 @@ def main() -> None:
         }.items()
         if path.is_file()
     }
+    if pair_path:
+        model_artifacts["focus_comparison"] = artifact_fingerprint(pair_path, run_dir=run_dir)
+    if rim_path:
+        model_artifacts["rim_correction"] = artifact_fingerprint(rim_path, run_dir=run_dir)
+    if frame_path:
+        model_artifacts["frame_correction"] = artifact_fingerprint(frame_path, run_dir=run_dir)
+    if axial_path:
+        model_artifacts["depth_correction"] = artifact_fingerprint(axial_path, run_dir=run_dir)
 
     run_dir.mkdir(parents=True, exist_ok=True)
     image_dir = run_dir / "_inputs" / "minip"
@@ -210,6 +335,14 @@ def main() -> None:
     yolo_device = args.yolo_device if args.yolo_device is not None else args.device
     if str(yolo_device).startswith("cuda:"):
         yolo_device = str(yolo_device).split(":", 1)[1]
+    # The pipeline worker remains isolated from the calling Python application.
+    # Keep separate interpreters for different devices or TensorRT engines.
+    inline = (
+        args.inline_stages
+        and args.depth_model_backend == args.diam_model_backend == "torch"
+        and args.device.removeprefix("cuda:") == yolo_device
+    )
+    run_model_step = partial(run_step, inline=True) if inline else run_step
 
     steps: list[dict[str, object]] = []
     started = time.perf_counter()
@@ -231,13 +364,31 @@ def main() -> None:
         )
 
     prepare_started = time.perf_counter()
-    minip_summary = prepare_minip_images(
-        inference_acquisition,
-        prepared_records,
-        image_dir,
-        device=str(args.device),
-        overwrite=args.overwrite,
+    wavefront_cache = None
+    if inline and args.wavefront_cache_mib and not args.stop_after_preprocessing and inference_acquisition.minip_dir is None:
+        wavefront_cache = WavefrontCache(inference_acquisition, args.wavefront_cache_mib)
+    overlap = inline and args.overlap_detection_roi and args.device.startswith("cuda:")
+    # Direct dual-camera projection also leaves time to import torchvision.
+    # Avoid changing import order for supplied projections or direct single-camera input.
+    preload = (
+        overlap
+        and inference_acquisition.minip_dir is None
+        and (args.interpolate_minip or inference_acquisition.mode == "dual_phase_retrieval")
     )
+    with preload_detector_dependency(preload):
+        minip_summary = prepare_minip_images(
+            inference_acquisition,
+            prepared_records,
+            image_dir,
+            device=str(args.device),
+            overwrite=args.overwrite,
+            io_workers=args.minip_io_workers,
+            fuse_normalization=args.fuse_minip_normalization,
+            interpolate_minip=args.interpolate_minip,
+            minip_interpolation_mib=args.minip_interpolation_mib,
+            minip_interpolation_taps=args.minip_interpolation_taps,
+            wavefront_cache=wavefront_cache,
+        )
     steps.append(
         {
             "step": "prepare_model_minip_images",
@@ -278,8 +429,11 @@ def main() -> None:
         "--image-load-workers",
         str(args.yolo_image_load_workers),
     ]
+    if not args.detector_cudnn_benchmark:
+        yolo_cmd.append("--no-cudnn-benchmark")
+    if overlap and args.particle_csv_backend == "polars":
+        yolo_cmd.append("--polars-csv")
     yolo_cmd += overwrite
-    run_step("yolo_raw_minip_detection", yolo_cmd, steps)
 
     roi_cmd = [
         py,
@@ -311,11 +465,11 @@ def main() -> None:
         roi_cmd.append("--assign-track-ids")
     if args.roi_stream_csv_writes:
         roi_cmd.append("--stream-csv-writes")
-    run_step(
-        "measure_detection_roi_for_depth_input",
-        roi_cmd,
-        steps,
-    )
+    if overlap:
+        run_overlapped_detection(yolo_cmd, roi_cmd, steps)
+    else:
+        run_model_step("yolo_raw_minip_detection", yolo_cmd, steps)
+        run_model_step("measure_detection_roi_for_depth_input", roi_cmd, steps)
 
     if not args.direct_roi_track_ids:
         run_step(
@@ -335,6 +489,8 @@ def main() -> None:
     if args.stop_after_preprocessing:
         summary = {
             "event": "pipeline_preprocessing_done",
+            "overlap_detection_roi": overlap,
+            "preload_torchvision": preload,
             "acquisition": acquisition.name,
             "acquisition_config": portable_path(acquisition_path, acquisition_dir=acquisition.base_dir),
             "acquisition_config_sha256": artifact_fingerprint(acquisition_path)["sha256"],
@@ -367,10 +523,6 @@ def main() -> None:
         str(inference_acquisition.source_path),
         "--input",
         str(measured_csv),
-        "--depth-output",
-        str(depth_csv),
-        "--slice-output",
-        str(slice_csv),
         "--metrics-output",
         str(fused_metrics_json),
         "--depth-checkpoint",
@@ -415,6 +567,17 @@ def main() -> None:
         str(args.hybrid_min_bbox_side_um),
     ]
     fused_cmd.append("--depth-router" if args.depth_router else "--no-depth-router")
+    if args.depth_scorer != "focus":
+        fused_cmd.extend(["--depth-scorer", args.depth_scorer])
+    if args.complex_field_cache_mib:
+        fused_cmd.extend(["--complex-field-cache-mib", str(args.complex_field_cache_mib)])
+        fused_cmd.extend(["--complex-max-candidates", str(args.complex_max_candidates)])
+    if args.fused_radial_reductions:
+        fused_cmd.append("--fused-radial-reductions")
+    if args.local_refinement:
+        fused_cmd.append("--local-refinement")
+    if calibration:
+        fused_cmd.extend(["--diameter-calibration", str(calibration)])
     fused_cmd.append("--depth-cuda-graphs" if args.depth_cuda_graphs else "--no-depth-cuda-graphs")
     fused_cmd.append("--reuse-depth-crops" if args.reuse_depth_crops else "--no-reuse-depth-crops")
     fused_cmd.append("--depth-input-reuse" if args.depth_input_reuse else "--no-depth-input-reuse")
@@ -424,6 +587,10 @@ def main() -> None:
         if args.diameter_underprediction_fallback
         else "--no-diameter-underprediction-fallback"
     )
+    if args.fused_final_hybrid and not args.keep_intermediate_csv:
+        fused_cmd.append("--final-only")
+    else:
+        fused_cmd += ["--depth-output", str(depth_csv), "--slice-output", str(slice_csv)]
     if args.fused_final_hybrid:
         fused_cmd += [
             "--final-output",
@@ -431,6 +598,8 @@ def main() -> None:
             "--hybrid-metrics-output",
             str(hybrid_metrics_json),
         ]
+    if args.particle_csv_backend != "pandas":
+        fused_cmd.extend(["--particle-csv-backend", args.particle_csv_backend])
     if args.stream_csv_writes:
         fused_cmd.append("--stream-csv-writes")
     fused_cmd.append("--slice-diam-frame-batch" if args.slice_diam_frame_batch else "--no-slice-diam-frame-batch")
@@ -442,7 +611,18 @@ def main() -> None:
     )
     if args.recenter_on_slice:
         fused_cmd.append("--recenter-on-slice")
-    run_step("estimate_depth_and_slice_diameter_fused", fused_cmd, steps)
+    if args.phase_centroids:
+        fused_cmd.append("--phase-centroids")
+    if pair_path:
+        fused_cmd.extend(["--focus-comparison", str(pair_path)])
+    if rim_path:
+        fused_cmd.extend(["--rim-correction", str(rim_path)])
+    if frame_path:
+        fused_cmd.extend(["--frame-correction", str(frame_path)])
+    if axial_path:
+        fused_cmd.extend(["--axial-correction", str(axial_path)])
+    cached = {"wavefront_cache": wavefront_cache} if wavefront_cache is not None and wavefront_cache.used_bytes else {}
+    run_model_step("estimate_depth_and_slice_diameter_fused", fused_cmd, steps, **cached)
 
     if not args.fused_final_hybrid:
         run_step(
@@ -482,6 +662,8 @@ def main() -> None:
         "acquisition_config": portable_path(acquisition_path, acquisition_dir=acquisition.base_dir),
         "acquisition_config_sha256": artifact_fingerprint(acquisition_path)["sha256"],
         "holography_mode": acquisition.mode,
+        "phase_retrieval_iterations": acquisition.effective_phase_retrieval_iterations,
+        "model_domain_warning": GABOR_MODEL_WARNING if acquisition.mode == "single_gabor" else None,
         "prepared_minip_dir": portable_path(image_dir, run_dir=run_dir),
         "run_dir": "run:.",
         "selected_frames": len(selected_records),
@@ -495,6 +677,10 @@ def main() -> None:
             "slice_count": int(acquisition.optics.slice_count),
         },
         "recenter_on_slice": bool(args.recenter_on_slice),
+        "local_refinement": bool(args.local_refinement),
+        "depth_scorer": args.depth_scorer,
+        "depth_slice_step": int(args.depth_slice_step),
+        "diameter_calibration": artifact_fingerprint(calibration, run_dir=run_dir) if calibration else None,
         "fallbacks": {
             "minip_bbox": bool(args.bbox_fallback),
             "depth_router": bool(args.depth_router),
@@ -505,9 +691,28 @@ def main() -> None:
         },
         "model_artifacts": model_artifacts,
         "performance_options": {
+            "particle_csv_backend": args.particle_csv_backend,
             "yolo_batch_size": int(args.yolo_batch_size),
             "yolo_image_size": int(args.yolo_imgsz),
             "yolo_image_load_workers": int(args.yolo_image_load_workers),
+            "detector_cudnn_benchmark": bool(args.detector_cudnn_benchmark),
+            "inline_stages": inline,
+            "overlap_detection_roi": overlap,
+            "preload_torchvision": preload,
+            "minip_io_workers": args.minip_io_workers,
+            "wavefront_cache_mib": args.wavefront_cache_mib,
+            "fuse_minip_normalization": args.fuse_minip_normalization,
+            "interpolate_minip": args.interpolate_minip,
+            "minip_interpolation_mib": args.minip_interpolation_mib,
+            "minip_interpolation_taps": args.minip_interpolation_taps,
+            "fused_radial_reductions": args.fused_radial_reductions,
+            "complex_field_cache_mib": args.complex_field_cache_mib,
+            "complex_max_candidates": args.complex_max_candidates,
+            "phase_centroids": args.phase_centroids,
+            "axial_correction": axial_path is not None,
+            "focus_comparison": pair_path is not None,
+            "frame_correction": frame_path is not None,
+            "rim_correction": rim_path is not None,
             "roi_image_prefetch_workers": int(args.roi_image_prefetch_workers),
             "roi_image_prefetch_frames": int(args.roi_image_prefetch_frames),
             "prefetch_holo_workers": int(args.prefetch_holo_workers),

@@ -1,0 +1,69 @@
+schema_version: 1
+preset_name: phase-overlap
+description: Complex-field depth and diameter with paired focus comparison and rim correction. Trained on dual-camera data, experimental on single Gabor.
+models:
+  yolo: models/production/detector.pt
+  depth_primary: models/experimental/phase-overlap/complex-mixed16.pt
+  depth_fallback: models/production/depth-fallback.pt
+  diameter: models/experimental/phase-overlap/area-phase.pt
+detection:
+  image_size: 1024
+  confidence: 0.1
+  nms_iou: 0.15
+  max_detections: 600
+  batch_size: 8
+  image_load_workers: 4
+  contrast_input_max: 75
+reconstruction:
+  crop_size: 64
+  slice_start: 1
+  slice_end: 0
+  slice_step: 16
+  slice_block: 8
+  recenter_on_reconstructed_slice: false
+  local_refinement: true
+  diameter_calibration: null
+  depth_scorer: complex
+  complex_max_candidates: 13
+  phase_centroids: true
+  axial_correction: models/experimental/phase-overlap/axial-mixed16.pt
+  focus_comparison: models/experimental/phase-overlap/pair-overlap.json
+  frame_correction: null
+  rim_correction: models/experimental/phase-overlap/rim-large.pt
+fallbacks:
+  minip_bbox: true
+  depth_router: false
+  depth_router_max_diameter_um: 75.0
+  diameter_underprediction: true
+  diameter_ratio_threshold: 0.35
+  diameter_min_bbox_side_um: 250.0
+runtime:
+  device: cuda:0
+  yolo_device: '0'
+  depth_model_backend: torch
+  diameter_model_backend: torch
+  depth_batch_size: 256
+  depth_cuda_graphs: false
+  reuse_depth_crops: false
+  depth_input_reuse: false
+  fuse_ifft_normalization: false
+  diameter_batch_size: 1024
+  strict_backend: false
+  roi_image_prefetch_workers: 2
+  roi_image_prefetch_frames: 16
+  hologram_prefetch_workers: 2
+  hologram_prefetch_frames: 8
+  stream_csv_writes: true
+  keep_intermediate_csv: false
+  detector_cudnn_benchmark: false
+  inline_stages: true
+  overlap_detection_roi: true
+  fused_radial_reductions: true
+  minip_io_workers: 8
+  wavefront_cache_mib: 512
+  fuse_minip_normalization: true
+  interpolate_minip: false
+  complex_field_cache_mib: 1024
+  minip_interpolation_mib: 2048
+  particle_csv_backend: polars
+  minip_interpolation_taps: 32

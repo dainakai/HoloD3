@@ -17,6 +17,12 @@ Particle measurements are independent per frame. Optional background removal use
 
 Version 0.2.2 accelerates the TensorRT production path by reusing selected depth crops and inference inputs, and fusing inverse-FFT normalization. See [runtime options and numerical behavior](docs/inference.md#tensorrt-reuse-in-v022) and [release validation](docs/validation.md#version-022-tensorrt-validation).
 
+The [experimental refinement presets](docs/refinement.md) add particle-local refocusing and a compact diameter model. On 3,680 matched synthetic particles with fixed detections, `refined-area` reduced depth MAE from 509 to 80 µm and diameter MAE from 3.59 to 1.05 µm. Use `refined-torch` to try refocusing with the existing production checkpoints.
+
+With the five experimental weights installed, HoloD3 selects [phase-overlap-i56](docs/inference.md#phase-overlap-presets) automatically for compatible dual-camera phase retrieval. Single Gabor keeps the original estimator unless you request `--phase-overlap`. Use `--no-phase-overlap` to disable the update. An explicit preset pins that configuration. The corrected measurements appear in `rim_z_um`, `rim_depth_um` and `rim_diameter_um`.
+
+The [radial-area preset](docs/radial-depth.md) scores axial neighbours together and measures diameter on the locally refocused crop. It requires two experimental checkpoints.
+
 ## One-frame quick start
 
 HoloD3 targets Python 3.12 and uses [uv](https://docs.astral.sh/uv/) for a reproducible environment.
@@ -56,7 +62,7 @@ Use `--overwrite` only when intentionally replacing an existing run.
 uv run holod3 web
 ```
 
-Open <http://127.0.0.1:7860>, leave the included acquisition selected, choose a frame limit, and select **Start full pipeline**. When the run finishes, the page exposes CSV, summary, log, and 3D-animation links.
+Open <http://127.0.0.1:7860>, choose **Auto**, **On** or **Off** under **Phase overlap**, set a frame limit and select **Start full pipeline**. When the run finishes, the page exposes CSV, summary, log, and 3D-animation links.
 
 The UI has no authentication and can read server-side paths. Keep it bound to `127.0.0.1`; do not expose it to an untrusted network.
 
@@ -70,9 +76,10 @@ uv run holod3 validate-acquisition my-acquisition/acquisition.yaml
 uv run holod3 infer \
   --acquisition my-acquisition/acquisition.yaml \
   --run-dir runs/my-acquisition \
-  --preset portable-torch \
   --limit 0
 ```
+
+To inspect the selected model before running, use `uv run holod3 config --acquisition my-acquisition/acquisition.yaml`. The original `infer` fallback is `production` and requires TensorRT. Use `--preset portable-torch` to run the original models with PyTorch.
 
 An acquisition file specifies relative image directories, holography mode, wavelength, sensor pixel pitch, image size, reconstruction origin, slice spacing/count, phase-retrieval distance, calibration, and optional ordered transforms. Matching file stems define synchronized frames; camera-specific directory names are not required.
 
@@ -110,17 +117,19 @@ The input must be an 8-bit sequence with at least two source frames. Background 
 
 ## Single-hologram Gabor mode
 
+Try the [single-camera demo](data/demo/experimental/README.md) with the phase-overlap weights installed, or copy the template for your own images.
+
 ```bash
 cp configs/acquisitions/single-gabor-template.yaml my-gabor-data/acquisition.yaml
 uv run holod3 validate-acquisition my-gabor-data/acquisition.yaml
 uv run holod3 infer \
   --acquisition my-gabor-data/acquisition.yaml \
   --run-dir runs/my-gabor-data \
-  --preset portable-torch \
+  --phase-overlap \
   --limit 0
 ```
 
-`single_gabor` uses one intensity image per frame and initializes a zero-phase wavefront as `sqrt(intensity)`. A second camera and phase retrieval are not used.
+The example explicitly enables the new estimator. Omit `--phase-overlap` to keep the original Gabor path. `single_gabor` uses one intensity image per frame and initializes a zero-phase wavefront as `sqrt(intensity)`. A second camera and phase retrieval are not used.
 
 The packaged depth and diameter checkpoints were trained on dual-camera phase-retrieval crops. Gabor execution is implemented and tested, but its scientific accuracy is not validated with those checkpoints. Use Gabor-domain checkpoints through the four weight override flags before treating measurements as calibrated results.
 
@@ -151,7 +160,9 @@ Python API:
 ```python
 from holod3 import HoloD3Pipeline
 
-result = HoloD3Pipeline("portable-torch").run(
+pipeline = HoloD3Pipeline()  # phase_overlap=True also enables the update on Gabor
+print(pipeline.config_for("my-acquisition/acquisition.yaml").preset_name)
+result = pipeline.run(
     acquisition="my-acquisition/acquisition.yaml",
     run_dir="runs/python-api",
     limit=0,

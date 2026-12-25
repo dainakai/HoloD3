@@ -6,7 +6,9 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -87,35 +89,83 @@ def contrast_stretch_0_75_to_255(img_u8: np.ndarray, in_max: int = 75) -> np.nda
     return x.astype(np.uint8)
 
 
-def apply_contrast(img_bgr: np.ndarray, in_max: int = 75) -> np.ndarray:
+@lru_cache(maxsize=8)
+def _contrast_table(in_max: int) -> np.ndarray:
+    table = contrast_stretch_0_75_to_255(np.arange(256, dtype=np.uint8), in_max)
+    table.setflags(write=False)
+    return table
+
+
+def _contrast_plane(img_bgr: np.ndarray, in_max: int) -> np.ndarray:
     if img_bgr.ndim == 2:
         gray = img_bgr
     else:
         gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    stretched = contrast_stretch_0_75_to_255(gray, in_max=in_max)
-    return cv2.cvtColor(stretched, cv2.COLOR_GRAY2BGR)
+    if gray.dtype == np.uint8:
+        return cv2.LUT(gray, _contrast_table(in_max))
+    return contrast_stretch_0_75_to_255(gray, in_max=in_max)
+
+
+def apply_contrast(img_bgr: np.ndarray, in_max: int = 75) -> np.ndarray:
+    return cv2.cvtColor(_contrast_plane(img_bgr, in_max), cv2.COLOR_GRAY2BGR)
+
+
+def _single_plane_batch(images, size, device, fp16: bool) -> torch.Tensor | None:
+    # A zero channel stride guarantees that B, G and R alias the same byte.
+    # Only skip letterboxing when the resolved network dimensions already match.
+    if not isinstance(images, list) or not images or not isinstance(size, (tuple, list)) or len(size) != 2:
+        return None
+    shape = (*size, 3)
+    if not all(
+        isinstance(im, np.ndarray) and im.shape == shape and im.dtype == np.uint8 and im.strides[-1] == 0
+        for im in images
+    ):
+        return None
+    gray = torch.from_numpy(np.stack([im[..., 0] for im in images])).to(device)
+    gray = gray.half() if fp16 else gray.float()
+    gray.div_(255)
+    return gray.unsqueeze(1).expand(-1, 3, -1, -1).contiguous()
+
+
+def _gray_predictor():
+    from ultralytics.models.yolo.detect import DetectionPredictor
+
+    class GrayPredictor(DetectionPredictor):
+        def preprocess(self, im):
+            batch = _single_plane_batch(im, self.imgsz, self.device, self.model.fp16)
+            self.single_plane = batch is not None
+            return batch if batch is not None else super().preprocess(im)
+
+    return GrayPredictor
 
 
 def batched(items: list[tuple[int, Path]], batch_size: int) -> list[list[tuple[int, Path]]]:
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
 
-def load_and_prepare_image(item: tuple[int, Path], contrast_in_max: int) -> tuple[int, Path, np.ndarray, tuple[int, int]]:
+def load_and_prepare_image(
+    item: tuple[int, Path], contrast_in_max: int, *, broadcast_size: int | None = None,
+) -> tuple[int, Path, np.ndarray, tuple[int, int]]:
     frame, img_path = item
     img = cv2.imread(str(img_path), cv2.IMREAD_UNCHANGED)
     if img is None:
         raise RuntimeError(f"Failed to read image: {img_path}")
-    if img.ndim == 2:
-        img_bgr = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    elif img.shape[2] == 4:
-        img_bgr = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+    if img.ndim == 2 and img.dtype != np.uint8:
+        # The original gray -> BGR -> gray conversion can round float TIFF
+        # samples across a contrast threshold. Preserve that path.
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    elif img.ndim == 3 and img.shape[2] == 4:
+        img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+    shape = (int(img.shape[0]), int(img.shape[1]))
+    if broadcast_size is not None and shape == (broadcast_size, broadcast_size):
+        plane = _contrast_plane(img, contrast_in_max)
+        prepared = np.broadcast_to(plane[..., None], (*shape, 3))
     else:
-        img_bgr = img
-    shape = (int(img_bgr.shape[0]), int(img_bgr.shape[1]))
-    return frame, img_path, apply_contrast(img_bgr, in_max=contrast_in_max), shape
+        prepared = apply_contrast(img, in_max=contrast_in_max)
+    return frame, img_path, prepared, shape
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Run raw YOLO detections with production-checkpoint-compatible preprocessing. "
@@ -144,15 +194,25 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help="Thread workers for image read + contrast preprocessing. 0 keeps sequential loading.",
     )
+    parser.add_argument(
+        "--cudnn-benchmark",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Benchmark detector convolutions on CUDA. Disable to avoid tuning time for short acquisitions.",
+    )
     parser.add_argument("--half", action="store_true")
+    parser.add_argument("--polars-csv", action="store_true", help="Serialize detector rows in batches with Polars.")
     parser.add_argument("--contrast-in-max", type=int, default=75)
     parser.add_argument("--overwrite", action="store_true")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None, *, on_batch: Callable[[int], None] | None = None) -> None:
+    args = parse_args(argv)
     t0 = time.perf_counter()
+
+    if args.polars_csv:
+        from src.detection.raw_csv import write_raw_batch
 
     image_dir = Path(args.image_dir)
     weights = Path(args.weights)
@@ -190,7 +250,7 @@ def main() -> None:
     if str(device).startswith("cuda:"):
         device = str(device).split(":", 1)[1]
     if torch.cuda.is_available():
-        torch.backends.cudnn.benchmark = True
+        torch.backends.cudnn.benchmark = args.cudnn_benchmark
 
     print(
         "Images: "
@@ -204,6 +264,10 @@ def main() -> None:
         print(f"GPU: {torch.cuda.get_device_name(dev_index)}")
 
     model = YOLO(str(weights))
+    predictor = None
+    if on_batch is not None and torch.cuda.is_available() and str(device).isdigit() and model.task == "detect":
+        predictor = _gray_predictor()
+    single_plane_frames = 0
 
     fieldnames = [
         "frame", "file",
@@ -226,23 +290,35 @@ def main() -> None:
     csv_write_sec_total = 0.0
 
     with out_csv.open("w", newline="", encoding="utf-8") as det_f, stats_csv.open("w", newline="", encoding="utf-8") as stat_f:
-        det_writer = csv.DictWriter(det_f, fieldnames=fieldnames)
+        det_writer = csv.writer(det_f)
         stat_writer = csv.DictWriter(stat_f, fieldnames=stats_fieldnames)
-        det_writer.writeheader()
+        det_writer.writerow(fieldnames)
         stat_writer.writeheader()
 
         load_workers = max(0, int(args.image_load_workers))
         executor = ThreadPoolExecutor(max_workers=load_workers) if load_workers > 0 else None
+        chunks = batched(items, max(1, args.batch_size))
+        prepare = partial(
+            load_and_prepare_image, contrast_in_max=args.contrast_in_max,
+            broadcast_size=args.imgsz if predictor is not None else None,
+        )
+        prefetch = executor is not None and on_batch is not None and len(chunks) > 1
+        pending = None
         try:
-            for chunk in tqdm(batched(items, max(1, args.batch_size)), desc="YOLO raw detect", unit="batch"):
+            for index, chunk in enumerate(tqdm(chunks, desc="YOLO raw detect", unit="batch")):
                 infer_images: list[np.ndarray] = []
                 orig_shapes: list[tuple[int, int]] = []
                 chunk_items: list[tuple[int, Path]] = []
                 read_started = time.perf_counter()
                 if executor is None:
-                    prepared = [load_and_prepare_image(item, args.contrast_in_max) for item in chunk]
+                    prepared = [prepare(item) for item in chunk]
                 else:
-                    prepared = list(executor.map(lambda item: load_and_prepare_image(item, args.contrast_in_max), chunk))
+                    # map submits eagerly and yields in input order. Consume the current
+                    # batch before allowing one future batch onto the same workers.
+                    prepared = list(executor.map(prepare, chunk) if pending is None else pending)
+                    pending = None
+                    if prefetch and index + 1 < len(chunks):
+                        pending = executor.map(prepare, chunks[index + 1])
                 read_elapsed = time.perf_counter() - read_started
                 image_load_sec_total += read_elapsed
                 for frame, img_path, infer_img, shape in prepared:
@@ -253,6 +329,7 @@ def main() -> None:
                 pred_started = time.perf_counter()
                 results = model.predict(
                     source=infer_images,
+                    predictor=predictor,
                     imgsz=args.imgsz,
                     conf=args.conf,
                     iou=args.iou,
@@ -266,9 +343,12 @@ def main() -> None:
                 )
                 pred_elapsed = time.perf_counter() - pred_started
                 predict_sec_total += pred_elapsed
+                if predictor is not None and getattr(model.predictor, "single_plane", False):
+                    single_plane_frames += len(chunk)
                 write_started = time.perf_counter()
                 per_frame_elapsed = (read_elapsed + pred_elapsed) / max(1, len(chunk))
 
+                batch_rows = []
                 for (frame, img_path), result, (img_h, img_w) in zip(chunk_items, results, orig_shapes):
                     boxes = result.boxes
                     n_det = 0 if boxes is None else len(boxes)
@@ -291,47 +371,38 @@ def main() -> None:
                     xywh = boxes.xywh.detach().cpu().numpy().astype(float)
                     confs = boxes.conf.detach().cpu().numpy().astype(float)
                     cls_ids = boxes.cls.detach().cpu().numpy().astype(int)
+                    if args.polars_csv:
+                        batch_rows.append((frame, img_path.name, img_w, img_h, xyxy, xywh, confs, cls_ids))
+                        continue
+                    # Follow fieldnames exactly. tolist() promotes coordinates to Python floats
+                    # before the same divisions as the original per-detection dictionary.
+                    filename = img_path.name
                     for raw_det_id, (bb_xyxy, bb_xywh, conf, cls_id) in enumerate(zip(xyxy, xywh, confs, cls_ids)):
                         x1, y1, x2, y2 = bb_xyxy.tolist()
                         xc, yc, bw, bh = bb_xywh.tolist()
-                        det_writer.writerow(
-                            {
-                                "frame": int(frame),
-                                "file": img_path.name,
-                                "raw_row_id": raw_row_id,
-                                "raw_det_id": int(raw_det_id),
-                                "class_id": int(cls_id),
-                                "conf": float(conf),
-                                "x1": float(x1),
-                                "y1": float(y1),
-                                "x2": float(x2),
-                                "y2": float(y2),
-                                "xc": float(xc),
-                                "yc": float(yc),
-                                "w": float(bw),
-                                "h": float(bh),
-                                "x1n": float(x1 / img_w),
-                                "y1n": float(y1 / img_h),
-                                "x2n": float(x2 / img_w),
-                                "y2n": float(y2 / img_h),
-                                "xcn": float(xc / img_w),
-                                "ycn": float(yc / img_h),
-                                "wn": float(bw / img_w),
-                                "hn": float(bh / img_h),
-                                "img_w": int(img_w),
-                                "img_h": int(img_h),
-                            }
-                        )
+                        det_writer.writerow((
+                            frame, filename, raw_row_id, raw_det_id, int(cls_id), float(conf),
+                            x1, y1, x2, y2, xc, yc, bw, bh,
+                            x1 / img_w, y1 / img_h, x2 / img_w, y2 / img_h,
+                            xc / img_w, yc / img_h, bw / img_w, bh / img_h, img_w, img_h,
+                        ))
                         raw_row_id += 1
                     total_dets += int(n_det)
 
+                if batch_rows:
+                    written = write_raw_batch(det_f, batch_rows, raw_row_id)
+                    raw_row_id += written
+                    total_dets += written
                 # Keep the progress bar responsive even when stdout is buffered.
                 det_f.flush()
                 stat_f.flush()
+                if on_batch is not None:
+                    # Only publish complete frames, after writing all UTF-8 bytes.
+                    on_batch(det_f.buffer.tell())
                 csv_write_sec_total += time.perf_counter() - write_started
         finally:
             if executor is not None:
-                executor.shutdown(wait=True)
+                executor.shutdown(wait=True, cancel_futures=True)
 
     counts = np.asarray(frame_counts, dtype=np.int32)
     elapsed = time.perf_counter() - t0
@@ -360,10 +431,14 @@ def main() -> None:
         "batch_size": int(args.batch_size),
         "image_load_workers": int(args.image_load_workers),
         "half": bool(args.half),
+        "cudnn_benchmark": bool(torch.backends.cudnn.benchmark and str(device) != "cpu"),
         "contrast_in_max": int(args.contrast_in_max),
+        "image_batch_prefetch": prefetch,
+        "single_plane_frames": single_plane_frames,
         "image_load_sec_total": float(image_load_sec_total),
         "predict_sec_total": float(predict_sec_total),
         "csv_write_sec_total": float(csv_write_sec_total),
+        "polars_detection_rows": total_dets if args.polars_csv else 0,
         "image_load_sec_per_frame": float(image_load_sec_total / max(1, len(items))),
         "predict_sec_per_frame": float(predict_sec_total / max(1, len(items))),
         "csv_write_sec_per_frame": float(csv_write_sec_total / max(1, len(items))),

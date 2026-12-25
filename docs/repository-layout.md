@@ -84,4 +84,4 @@ run-directory/
     └── background/            # Optional corrected holograms, anchors, and acquisition
 ```
 
-Intermediate depth/diameter CSVs are deleted after fusion by default. Set `runtime.keep_intermediate_csv: true` in a copied inference configuration only when they are needed for debugging.
+By default the fused pipeline writes the final particle table directly and skips the intermediate depth and diameter CSVs. Set `runtime.keep_intermediate_csv: true` in a copied inference configuration only when they are needed for debugging.

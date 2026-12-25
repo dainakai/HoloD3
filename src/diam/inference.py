@@ -3,10 +3,35 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
+
+from src.diam.calibration import DiameterCalibration, predict_views
+from src.diam.model import AreaDiameterNet, PhaseAreaDiameterNet
+
+if TYPE_CHECKING:
+    from src.diam.rim import RimCorrection
+
+
+def phase_mask_moments(logits: torch.Tensor) -> torch.Tensor:
+    """Return x, y in the 64 px crop and the mass-weighted mean of 1 - occupancy."""
+    if logits.ndim != 3 or logits.shape[1:] != (16, 16):
+        raise ValueError("Phase masks must be a batch of 16 x 16 logits")
+    axis = torch.arange(16, device=logits.device, dtype=torch.float32) * 4 + 1.5
+    mask = logits.float().sigmoid()
+    area = mask.sum((1, 2))
+    x = (mask.sum(1) * axis).sum(1)
+    y = (mask.sum(2) * axis).sum(1)
+    diffuse = (mask * (1 - mask)).sum((1, 2))
+    # An empty mask has no centroid. Keep the crop centre and mark maximum softness.
+    empty = area < 1e-7
+    mass = area.clamp_min(1e-7)
+    return torch.stack(
+        (torch.where(empty, 31.5, x / mass), torch.where(empty, 31.5, y / mass), torch.where(empty, 1.0, diffuse / mass)),
+        dim=1,
+    )
 
 
 @torch.inference_mode()
@@ -15,11 +40,52 @@ def predict_diameter_batch(
     crops: torch.Tensor,
     norm: dict[str, float],
     calibration_scale: float,
+    calibration: DiameterCalibration | None = None,
+    *,
+    phase_moments: np.ndarray | None = None,
+    rim_model: RimCorrection | None = None,
+    rim_output: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Predict calibrated diameter and uncertainty from reconstructed crops."""
+    """Predict diameter and uncertainty, optionally filling a batch of phase mask moments."""
 
-    inputs = torch.round(crops.clamp(0.0, 1.0) * 255.0).div(255.0)[:, None, :, :].contiguous()
-    mu_norm, sigma_norm = model(inputs)
+    if (rim_model is None) != (rim_output is None) or (
+        rim_output is not None and (
+            not isinstance(model, PhaseAreaDiameterNet) or rim_output.shape != (len(crops), 3)
+            or not np.issubdtype(rim_output.dtype, np.floating)
+        )
+    ):
+        raise ValueError("Rim correction requires a phase diameter model, rim model and floating (N, 3) output")
+    if phase_moments is not None and (
+        not isinstance(model, PhaseAreaDiameterNet)
+        or phase_moments.shape != (len(crops), 3)
+        or not np.issubdtype(phase_moments.dtype, np.floating)
+    ):
+        raise ValueError("Phase moments require a phase diameter model and a floating (N, 3) output")
+
+    if isinstance(model, PhaseAreaDiameterNet):
+        if calibration is not None:
+            raise ValueError("The four-view intensity calibration is incompatible with phase diameter")
+        if crops.ndim != 4 or crops.shape[1:] != (3, 64, 64) or not crops.is_floating_point():
+            raise ValueError("Phase diameter requires three floating-point channels from complex refocusing")
+        # Only intensity is unsigned. Real and imaginary values have already been
+        # quantized relative to the mean carrier in ComplexFocus.refocus.
+        intensity = torch.round(crops[:, :1].clamp(0.0, 1.0) * 255.0).div(255.0)
+        inputs = torch.cat((intensity, crops[:, 1:]), dim=1)
+    else:
+        inputs = torch.round(crops.clamp(0.0, 1.0) * 255.0).div(255.0)[:, None, :, :].contiguous()
+    if calibration is not None:
+        views, sigma_log, _ = predict_views(model, inputs, norm, calibration_scale)
+        prediction_um = calibration.correct(views.mean(0))
+        return prediction_um, prediction_um * sigma_log, np.log(prediction_um), sigma_log
+    if phase_moments is None and rim_model is None:
+        mu_norm, sigma_norm = model(inputs)
+    else:
+        diameter, scale, logits = model.measurement(inputs)
+        mu_norm, sigma_norm = (diameter / model.reference_um).log(), scale / diameter
+        if phase_moments is not None:
+            phase_moments[:] = phase_mask_moments(logits).cpu().numpy()
+        if rim_model is not None and rim_output is not None:
+            rim_output[:] = rim_model.predict(inputs, diameter, scale * calibration_scale, logits)
     mu_log = mu_norm.detach().float().cpu().numpy() * norm["log_diam_std"] + norm["log_diam_mean"]
     sigma_log = sigma_norm.detach().float().cpu().numpy() * norm["log_diam_std"] * calibration_scale
     prediction_um = np.exp(mu_log)
@@ -45,6 +111,8 @@ def optimize_slice_model_backend(
     }
     if backend == "torch":
         return model, info, time.perf_counter() - started
+    if isinstance(model, PhaseAreaDiameterNet):
+        raise ValueError("Phase diameter requires the Torch backend")
     if backend != "tensorrt":
         raise RuntimeError(f"Unknown diameter model backend: {backend}")
     if device.type != "cuda":
@@ -57,6 +125,9 @@ def optimize_slice_model_backend(
             "The TensorRT diameter backend requires torch-tensorrt. Install with `uv sync --extra gpu`."
         ) from exc
 
+    # Profiling every tactic for the small occupancy head can dominate short
+    # runs. Leave the compiler policy of the original checkpoints untouched.
+    options = {"optimization_level": 0} if isinstance(model, AreaDiameterNet) else {}
     optimized = torch_tensorrt.compile(
         model,
         ir="dynamo",
@@ -72,9 +143,11 @@ def optimize_slice_model_backend(
         use_explicit_typing=False,
         min_block_size=1,
         truncate_double=True,
+        **options,
     )
     optimized.eval()
     info["trt_dynamic_max_batch"] = int(batch_size)
+    info["trt_optimization_level"] = options.get("optimization_level")
     return optimized, info, time.perf_counter() - started
 
 

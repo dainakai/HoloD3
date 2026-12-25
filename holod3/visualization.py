@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+ESTIMATES = ("auto", "base", "rim", "frame")
+
 
 def _column(frame: pd.DataFrame, candidates: tuple[str, ...], label: str) -> str:
     for candidate in candidates:
@@ -15,83 +17,104 @@ def _column(frame: pd.DataFrame, candidates: tuple[str, ...], label: str) -> str
     raise ValueError(f"Particle CSV needs a {label} column; tried {', '.join(candidates)}")
 
 
+def _measurement_columns(header: pd.DataFrame, estimates: str) -> tuple[str, str, str]:
+    """Keep depth and diameter from the same estimator."""
+    if estimates not in ESTIMATES:
+        raise ValueError(f"Unknown estimates {estimates!r}. Choose one of {', '.join(ESTIMATES)}.")
+    if estimates == "auto":
+        complete = [
+            kind for kind in ("rim", "frame")
+            if f"{kind}_diameter_um" in header and (f"{kind}_depth_um" in header or f"{kind}_z_um" in header)
+        ]
+        estimates = complete[0] if len(complete) == 1 else "base"
+    if estimates == "base":
+        depths = ("depth_um", "z_um")
+        diameters = ("final_diameter_um", "slice_diam_pred_um", "diameter_um")
+    else:
+        depths = (f"{estimates}_depth_um", f"{estimates}_z_um")
+        diameters = (f"{estimates}_diameter_um",)
+    return estimates, _column(header, depths, "z coordinate"), _column(header, diameters, "diameter")
+
+
 def write_particle_animation(
     particles_csv: str | Path,
     output_html: str | Path,
     *,
     title: str = "HoloD3 particle measurements",
     embed_plotly: bool = True,
+    estimates: str = "auto",
 ) -> Path:
-    """Create an offline-capable Plotly animation from a pipeline CSV."""
+    """Draw one estimate pair. Auto selects a unique correction, otherwise the base pair."""
 
     import plotly.graph_objects as go
 
     source = Path(particles_csv).expanduser().resolve()
     destination = Path(output_html).expanduser().resolve()
-    frame = pd.read_csv(source)
+    header = pd.read_csv(source, nrows=0)
+    x_col = _column(header, ("x_um", "seg_xc", "xc"), "x coordinate")
+    y_col = _column(header, ("y_um", "seg_yc", "yc"), "y coordinate")
+    estimates, z_col, diameter_col = _measurement_columns(header, estimates)
+    columns = [x_col, y_col, z_col, diameter_col]
+    if "frame" in header:
+        columns.append("frame")
+    frame = pd.read_csv(source, usecols=columns)
     if frame.empty:
         raise ValueError(f"Particle CSV is empty: {source}")
-    x_col = _column(frame, ("x_um", "seg_xc", "xc"), "x coordinate")
-    y_col = _column(frame, ("y_um", "seg_yc", "yc"), "y coordinate")
-    z_col = _column(frame, ("depth_um", "z_um"), "z coordinate")
-    diameter_col = _column(frame, ("final_diameter_um", "slice_diam_pred_um", "diameter_um"), "diameter")
-    frame_col = "frame" if "frame" in frame.columns else None
-    if frame_col is None:
-        frame = frame.assign(frame=0)
-        frame_col = "frame"
-
-    for column in (x_col, y_col, z_col, diameter_col, frame_col):
+    for column in columns:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    frame = frame.dropna(subset=[x_col, y_col, z_col, diameter_col, frame_col]).copy()
+    finite = np.isfinite(frame.to_numpy(dtype=float)).all(axis=1)
+    if not finite.all():
+        if estimates != "base":
+            raise ValueError(f"Non-finite coordinates, frame or diameter for {estimates} estimates.")
+        frame = frame.loc[finite].copy()
     if frame.empty:
         raise ValueError("Particle CSV has no rows with finite coordinates, frame, and diameter.")
+    if "frame" not in frame:
+        frame["frame"] = 0
 
-    frame_values = sorted(frame[frame_col].unique().tolist())
     diameter = frame[diameter_col].to_numpy(float)
     low, high = float(np.percentile(diameter, 5)), float(np.percentile(diameter, 95))
     span = max(high - low, 1e-6)
+    color_min, color_max = float(diameter.min()), float(diameter.max())
 
-    def marker_sizes(values: pd.Series) -> np.ndarray:
-        return 4.0 + 10.0 * np.clip((values.to_numpy(float) - low) / span, 0.0, 1.0)
-
-    def trace(subset: pd.DataFrame) -> go.Scatter3d:
-        hover = [
-            f"frame={int(row[frame_col])}<br>diameter={float(row[diameter_col]):.2f} µm"
-            for _, row in subset.iterrows()
-        ]
+    def trace(value: int | float, subset: pd.DataFrame) -> go.Scatter3d:
+        diameters = subset[diameter_col].to_numpy(float)
         return go.Scatter3d(
             x=subset[x_col],
             y=subset[y_col],
             z=subset[z_col],
             mode="markers",
             marker={
-                "size": marker_sizes(subset[diameter_col]),
+                "size": 4.0 + 10.0 * np.clip((diameters - low) / span, 0.0, 1.0),
                 "color": subset[diameter_col],
                 "colorscale": "Viridis",
-                "cmin": float(diameter.min()),
-                "cmax": float(diameter.max()),
+                "cmin": color_min,
+                "cmax": color_max,
                 "colorbar": {"title": "Diameter (µm)"},
                 "opacity": 0.75,
             },
-            text=hover,
-            hoverinfo="text+x+y+z",
+            customdata=diameters,
+            hovertemplate=(
+                f"frame={value}<br>{x_col}=%{{x}}<br>{y_col}=%{{y}}<br>{z_col}=%{{z}}"
+                f"<br>{diameter_col}=%{{customdata:.2f}} µm<extra></extra>"
+            ),
         )
 
-    first = frame[frame[frame_col] == frame_values[0]]
     animation_frames = [
-        go.Frame(data=[trace(frame[frame[frame_col] == value])], name=str(value)) for value in frame_values
+        go.Frame(data=[trace(value, group)], name=str(value)) for value, group in frame.groupby("frame", sort=True)
     ]
     steps = [
         {
-            "args": [[str(value)], {"frame": {"duration": 250, "redraw": True}, "mode": "immediate"}],
-            "label": str(value),
+            "args": [[item.name], {"frame": {"duration": 250, "redraw": True}, "mode": "immediate"}],
+            "label": item.name,
             "method": "animate",
         }
-        for value in frame_values
+        for item in animation_frames
     ]
-    figure = go.Figure(data=[trace(first)], frames=animation_frames)
+    figure = go.Figure(data=animation_frames[0].data, frames=animation_frames)
     figure.update_layout(
         title=title,
+        meta={"estimates": estimates, "depth_column": z_col, "diameter_column": diameter_col},
         template="plotly_white",
         scene={
             "xaxis_title": f"{x_col} (µm)" if x_col.endswith("_um") else x_col,
@@ -123,7 +146,7 @@ def write_particle_animation(
         sliders=[{"active": 0, "currentvalue": {"prefix": "Frame "}, "steps": steps}],
         annotations=[
             {
-                "text": "Independent per-frame measurements; points are not linked as trajectories.",
+                "text": f"Independent per-frame measurements · {z_col} · {diameter_col}",
                 "xref": "paper",
                 "yref": "paper",
                 "x": 1.0,

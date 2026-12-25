@@ -5,7 +5,8 @@
 ```python
 from holod3 import HoloD3Pipeline
 
-pipeline = HoloD3Pipeline("portable-torch")
+pipeline = HoloD3Pipeline()
+print(pipeline.config_for("my-acquisition/acquisition.yaml").preset_name)
 pipeline.validate_inputs("my-acquisition/acquisition.yaml")
 
 result = pipeline.run(
@@ -21,6 +22,8 @@ print(result.visualization_html)
 ```
 
 `PipelineResult` also exposes the raw detection CSV, fused depth/diameter metrics, hybrid-diameter metrics, and run directory. For a `stop_after_preprocessing=True` run, the particle path refers to `raw_detections.csv` and both learned-stage metric paths are `None` because those stages did not run.
+
+The default pipeline resolves the [automatic policy](inference.md#presets) for every acquisition. Pass `phase_overlap=True` to opt in on single Gabor or `phase_overlap=False` to disable the update. Passing a named preset such as `HoloD3Pipeline("portable-torch")` pins it for every call.
 
 ## Separate acquisition and model policy
 

@@ -2,18 +2,38 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
 import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from holod3.artifacts import sha256_file
+
+if TYPE_CHECKING:
+    from holod3.reconstruction import WavefrontCache
 
 
 PIPELINE_DIR = Path(__file__).resolve().parent
 SRC_DIR = PIPELINE_DIR.parent
 DETECTION_DIR = SRC_DIR / "detection"
+
+
+@contextmanager
+def preload_detector_dependency(enabled: bool) -> Iterator[None]:
+    """Overlap torchvision import with projection. Keep detector setup and prediction on the main thread."""
+    if not enabled:
+        yield
+        return
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="detector-import") as pool:
+        ready = pool.submit(import_module, "torchvision")
+        yield
+        ready.result()
 
 
 def find_repo_root(start: Path) -> Path:
@@ -83,11 +103,68 @@ def display_command(command: list[str]) -> list[str]:
     return displayed
 
 
-def run_step(name: str, command: list[str], steps: list[dict[str, object]]) -> None:
+_INLINE_MODULES = {
+    "yolo_raw_minip_detection": "raw_detect_best",
+    "measure_detection_roi_for_depth_input": "raw_detections_depth_input",
+    "estimate_depth_and_slice_diameter_fused": "depth_and_slice_fused",
+}
+
+
+def _inline_module(name: str, command: list[str]):
+    module = _INLINE_MODULES.get(name)
+    if module is None or len(command) < 2 or Path(command[1]).resolve() != DETECTION_DIR / f"{module}.py":
+        raise ValueError(f"Unexpected inline stage: {name}")
+    return import_module(f"src.detection.{module}")
+
+
+def run_overlapped_detection(
+    detector: list[str], roi: list[str], steps: list[dict[str, object]]
+) -> None:
+    """Charge concurrent work to detection and only the additional wall time to ROI."""
+    name = "measure_detection_roi_for_depth_input"
+    shown = display_command(roi)
+    started = time.perf_counter()
+    module = _inline_module(name, roi)
+    print(json.dumps({"event": "step_start", "step": name, "command": shown}), flush=True)
+
+    def detect(publish: Callable[[int], None]) -> None:
+        run_step("yolo_raw_minip_detection", detector, steps, inline=True, on_batch=publish)
+
+    module.overlap_detection(detect, roi[2:])
+    elapsed = time.perf_counter() - started - float(steps[-1]["elapsed_sec"])
+    steps.append({
+        "step": name, "elapsed_sec": elapsed, "command": shown, "inline": True,
+        "overlapped_with": "yolo_raw_minip_detection",
+    })
+    print(json.dumps({"event": "step_done", "step": name, "elapsed_sec": round(elapsed, 3)}), flush=True)
+
+
+def run_step(
+    name: str, command: list[str], steps: list[dict[str, object]], *,
+    inline: bool = False, wavefront_cache: WavefrontCache | None = None,
+    on_batch: Callable[[int], None] | None = None,
+) -> None:
+    if on_batch is not None and (not inline or name != "yolo_raw_minip_detection"):
+        raise ValueError("Only the inline detector can publish batches")
+    if wavefront_cache is not None and (not inline or name != "estimate_depth_and_slice_diameter_fused"):
+        raise ValueError("Only the inline depth stage can consume wavefronts")
     started = time.perf_counter()
     shown_command = display_command(command)
     print(json.dumps({"event": "step_start", "step": name, "command": shown_command}), flush=True)
-    subprocess.run(command, cwd=REPO_ROOT, check=True)
+    if inline:
+        execute = _inline_module(name, command).main
+        if on_batch is not None:
+            execute(command[2:], on_batch=on_batch)
+        elif wavefront_cache is None:
+            execute(command[2:])
+        else:
+            execute(command[2:], wavefront_cache=wavefront_cache)
+        # The detector and predictor retain references to each other. Release
+        # their tensors before allocating the reconstruction workspaces.
+        if name == "yolo_raw_minip_detection":
+            gc.collect()
+    else:
+        subprocess.run(command, cwd=REPO_ROOT, check=True)
     elapsed = time.perf_counter() - started
-    steps.append({"step": name, "elapsed_sec": elapsed, "command": shown_command})
+    steps.append({"step": name, "elapsed_sec": elapsed, "command": shown_command, "inline": inline})
     print(json.dumps({"event": "step_done", "step": name, "elapsed_sec": round(elapsed, 3)}), flush=True)

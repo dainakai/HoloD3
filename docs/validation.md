@@ -1,5 +1,7 @@
 # Validation
 
+See [local refinement results](refinement.md) for the paired 12-frame comparison, the corrected depth coordinate convention, diameter tests and runtime measurements.
+
 ## Automated coverage
 
 The test suite covers:
@@ -9,6 +11,7 @@ The test suite covers:
 - dual-camera phase retrieval and single-Gabor wavefront construction on CPU fixtures;
 - MinIP preparation and image-shape validation;
 - exact CUDA/Torch MinIP equality, including NaNs, subnormal values, odd padding offsets, slice strides, autograd fallback, and non-default device streams;
+- optional MinIP interpolation with spectral and boundary checks, ring wraparound, direct CUDA comparisons, memory fallback and bypass for supplied projections
 - CUDA Graph input replay, shape bounds, capture/equality failure fallback, and packaged depth-model score equality;
 - TensorRT input/conditioning reuse across batches, partial blocks, frame resets, and CUDA Graph replay;
 - normalized complex64 IFFT equality, special values, stream/alias guards, preflight fallback, and exceptional cleanup;
@@ -122,6 +125,8 @@ All six archives were independently downloaded from their pinned private dataset
 The extracted text corpus was scanned for source-workstation paths, host/user/storage identifiers, opaque workspace labels, and camera-directory codes; no matches were found.
 
 ## Pinned evaluation-bundle smoke result
+
+This historical one-frame smoke test predates the relative-depth correction. Its recorded depth MAE uses the former slice comparison. Re-evaluate both CSVs with the current evaluator for a direct comparison.
 
 One independently downloaded benchmark frame completed with the packaged models and the `portable-torch` preset:
 

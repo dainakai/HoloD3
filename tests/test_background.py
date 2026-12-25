@@ -10,7 +10,7 @@ import pytest
 import torch
 import yaml
 
-from holod3.acquisition import AcquisitionConfig, BackgroundRemovalConfig
+from holod3.acquisition import AcquisitionConfig, BackgroundRemovalConfig, TransformStep
 from holod3.background import prepare_background_holograms
 from holod3.reconstruction import build_propagation_setup, load_frame_arrays, prepare_minip_images
 from holod3.transforms import apply_transforms
@@ -55,6 +55,55 @@ def sequence_acquisition(tmp_path: Path, *, dual: bool = False) -> AcquisitionCo
     path = tmp_path / "acquisition.yaml"
     path.write_text(yaml.safe_dump(mapping), encoding="utf-8")
     return AcquisitionConfig.load(path)
+
+
+@pytest.mark.parametrize("kind", ["supplied", "single", "dual", "background"])
+@pytest.mark.parametrize("workers", [1, 3])
+def test_minip_io_matches_serial_output(tmp_path: Path, kind: str, workers: int) -> None:
+    config = sequence_acquisition(tmp_path, dual=kind == "dual")
+    if kind != "background":
+        config = replace(config, background_removal=BackgroundRemovalConfig())
+    if kind == "supplied":
+        config = replace(config, frames=replace(config.frames, minip="primary"))
+    config = replace(config, transforms={"minip": (TransformStep("flip_vertical"), TransformStep("invert"))})
+    records = config.frame_records()
+    serial, parallel = tmp_path / "serial", tmp_path / "parallel"
+    prepare_minip_images(config, records, serial, device="cpu")
+    info = prepare_minip_images(config, records, parallel, device="cpu", io_workers=workers)
+    assert info["io_workers"] == workers and info["frames"] == len(records)
+    assert {f.name: f.read_bytes() for f in serial.glob("*.png")} == {
+        f.name: f.read_bytes() for f in parallel.glob("*.png")
+    }
+    with pytest.raises(FileExistsError, match="overwrite"):
+        prepare_minip_images(config, records, parallel, device="cpu", io_workers=workers)
+    prepare_minip_images(config, records[:2], parallel, device="cpu", io_workers=workers, overwrite=True)
+    assert {f.stem for f in parallel.glob("*.png")} == {r.stem for r in records[:2]}
+
+
+def test_minip_workers_propagate_errors_and_keep_custom_transforms_serial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = replace(sequence_acquisition(tmp_path), background_removal=BackgroundRemovalConfig())
+    records = config.frame_records()
+    custom = replace(config, transforms={"primary": (TransformStep("holod3.transforms:identity"),)})
+    info = prepare_minip_images(custom, records, tmp_path / "custom", device="cpu", io_workers=3)
+    assert info["io_workers"] == 0
+    with pytest.raises(ValueError, match="Duplicate"):
+        prepare_minip_images(config, [records[0]] * 2, tmp_path / "duplicate", device="cpu", io_workers=2)
+    with pytest.raises(ValueError, match="non-negative"):
+        prepare_minip_images(config, records, tmp_path / "invalid", device="cpu", io_workers=-1)
+    broken = [*records[:-1], replace(records[-1], primary=tmp_path / "missing.png")]
+    with pytest.raises(RuntimeError, match="Could not read"):
+        prepare_minip_images(config, broken, tmp_path / "read", device="cpu", io_workers=2)
+
+    def fail_on_last(path: Path, image: np.ndarray) -> Path:
+        if path.stem == records[-1].stem:
+            raise OSError("PNG writer failed")
+        return path
+
+    monkeypatch.setattr("holod3.reconstruction.save_grayscale_png", fail_on_last)
+    with pytest.raises(OSError, match="PNG writer failed"):
+        prepare_minip_images(config, records, tmp_path / "write", device="cpu", io_workers=2)
 
 
 @pytest.mark.parametrize(

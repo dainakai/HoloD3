@@ -36,9 +36,16 @@ REPO_ROOT = find_repo_root(SCRIPT_DIR)
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from holod3.acquisition import AcquisitionConfig, FrameRecord  # noqa: E402
+from holod3.config import (  # noqa: E402
+    validate_complex_options,
+    validate_focus_comparison,
+    validate_frame_correction,
+    validate_rim_correction,
+)
+from holod3.acquisition import AcquisitionConfig, FrameRecord, GABOR_MODEL_WARNING  # noqa: E402
 from holod3.reconstruction import (  # noqa: E402
     PropagationSetup,
+    WavefrontCache,
     build_propagation_setup,
     load_frame_arrays,
     wavefront_from_arrays,
@@ -65,7 +72,17 @@ from src.diam.inference import (  # noqa: E402
     optimize_slice_model_backend,
     predict_diameter_batch,
 )
-from src.diam.model import load_model as load_slice_model  # noqa: E402
+from src.diam.model import AreaDiameterNet, PhaseAreaDiameterNet, load_model as load_slice_model  # noqa: E402
+from src.diam.calibration import DiameterCalibration, METHOD as CALIBRATION_METHOD
+from src.detection.local_focus import LocalFocus, CROP, RADIUS
+from src.depth.radial import PROFILE_SIZE, load_radial_checkpoint
+from src.depth.axial import axial_features, load_axial_checkpoint
+from src.depth.pairwise import PairRanker
+from src.detection.pair_focus import PairFocus
+from src.depth.complex import load_complex_checkpoint
+from src.detection.complex_focus import ComplexFocus
+from src.detection.radial_focus import RadialFocus
+from holod3.artifacts import sha256_file
 
 
 DEFAULT_DEPTH_CHECKPOINT = REPO_ROOT / "models/production/depth-primary.pt"
@@ -94,9 +111,9 @@ def repo_path(path: Path) -> Path:
     return path if path.is_absolute() else (REPO_ROOT / path).resolve()
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Estimate depth and SliceDiamModel diameter in one per-frame pass without changing model semantics."
+        description="Estimate depth and SliceDiamModel diameter in one per-frame pass."
     )
     p.add_argument("--run-dir", type=Path, required=True)
     p.add_argument("--acquisition-config", type=Path, required=True)
@@ -116,6 +133,20 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--depth-router-max-diameter-um", type=float, default=75.0)
     p.add_argument("--slice-diam-weights", type=Path, default=DEFAULT_SLICE_WEIGHTS)
+    p.add_argument("--diameter-calibration", type=Path, help="Checkpoint-specific four-view calibration JSON.")
+    p.add_argument("--local-refinement", action="store_true", help="Refocus complex crops around a coarse axial peak.")
+    p.add_argument("--depth-scorer", choices=["focus", "radial", "complex"], default="focus")
+    p.add_argument("--complex-field-cache-mib", type=int, default=0, help="Field stack limit in MiB (0 streams).")
+    p.add_argument("--complex-max-candidates", type=int, choices=[3, 9, 13], default=3)
+    p.add_argument("--phase-centroids", action="store_true", help="Append phase mask centres without replacing ROI positions.")
+    p.add_argument("--rim-correction", type=Path, help="Append estimates from the measured phase mask rim.")
+    p.add_argument("--frame-correction", type=Path, help="Append depth and diameter estimates using all detections per image.")
+    p.add_argument("--focus-comparison", type=Path, help="Compare uncertain foci with a paired phase-mask model.")
+    p.add_argument("--axial-correction", type=Path, help="Optional complex depth residual checkpoint.")
+    p.add_argument(
+        "--fused-radial-reductions", action="store_true",
+        help="Use the experimental CUDA annulus and local gradient reductions for radial depth.",
+    )
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--crop-size", type=int, default=64)
     p.add_argument("--frames", type=int, default=0, help="0 means all frames.")
@@ -148,6 +179,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--mask-min-radius-px", type=float, default=None)
     p.add_argument("--mask-softness-px", type=float, default=None)
     p.add_argument("--stream-csv-writes", action="store_true", help="Write output CSV chunks from a background thread.")
+    p.add_argument("--particle-csv-backend", choices=("pandas", "polars"), default="pandas")
     p.add_argument("--stream-write-chunk-frames", type=int, default=50)
     p.add_argument("--stream-write-queue-size", type=int, default=4)
     p.add_argument("--prefetch-holo-workers", type=int, default=0)
@@ -184,7 +216,17 @@ def parse_args() -> argparse.Namespace:
         default=True,
         help="Use the MinIP diameter for large boxes with severe SliceDiam underprediction.",
     )
-    return p.parse_args()
+    p.add_argument("--final-only", action="store_true", help="Write only the final particle CSV and metrics.")
+    args = p.parse_args(argv)
+    if args.rim_correction and (not args.final_output or 0 < args.slices < 1024):
+        p.error("--rim-correction requires a full sweep and --final-output")
+    if args.frame_correction and (args.row_limit > 0 or not args.final_output or 0 < args.slices < 1024):
+        p.error("--frame-correction requires complete frames, a full sweep and --final-output")
+    if args.particle_csv_backend != "pandas" and not args.final_output:
+        p.error("--particle-csv-backend polars requires --final-output")
+    if args.final_only and not args.final_output:
+        p.error("--final-only requires --final-output")
+    return args
 
 
 def transfer_setup_for_padlen(
@@ -370,7 +412,9 @@ def add_recenter_columns(
 
 
 class AsyncCsvWriter:
-    def __init__(self, paths: dict[str, Path], *, max_queue: int) -> None:
+    def __init__(self, paths: dict[str, Path], *, max_queue: int, particle_csv_backend: str = "pandas") -> None:
+        self.particle_csv_backend = particle_csv_backend
+        self.polars_rows = 0
         self.paths = paths
         self.queue: queue.Queue[dict[str, pd.DataFrame] | None] = queue.Queue(maxsize=max(1, max_queue))
         self.error: BaseException | None = None
@@ -379,6 +423,9 @@ class AsyncCsvWriter:
 
     def _run(self) -> None:
         try:
+            if self.particle_csv_backend == "polars":
+                from src.detection.particle_csv import write_particle_csv
+
             files = {}
             wrote_header = {name: False for name in self.paths}
             try:
@@ -393,7 +440,10 @@ class AsyncCsvWriter:
                         for name, frame in item.items():
                             if frame.empty:
                                 continue
-                            frame.to_csv(files[name], index=False, header=not wrote_header[name])
+                            if name == "final" and self.particle_csv_backend == "polars":
+                                self.polars_rows += write_particle_csv(frame, files[name], header=not wrote_header[name])
+                            else:
+                                frame.to_csv(files[name], index=False, header=not wrote_header[name])
                             wrote_header[name] = True
                     finally:
                         self.queue.task_done()
@@ -403,14 +453,23 @@ class AsyncCsvWriter:
         except BaseException as exc:  # noqa: BLE001
             self.error = exc
 
+    def _enqueue(self, item: dict[str, pd.DataFrame] | None) -> None:
+        # A failed writer can leave a full queue behind. Check again while
+        # waiting, including when sending the final sentinel.
+        while self.error is None:
+            try:
+                self.queue.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+        raise RuntimeError("CSV writer thread failed") from self.error
+
     def write(self, item: dict[str, pd.DataFrame]) -> None:
-        if self.error is not None:
-            raise RuntimeError("CSV writer thread failed") from self.error
-        self.queue.put(item)
+        self._enqueue(item)
 
     def close(self) -> float:
         started = time.perf_counter()
-        self.queue.put(None)
+        self._enqueue(None)
         self.thread.join()
         if self.error is not None:
             raise RuntimeError("CSV writer thread failed") from self.error
@@ -508,13 +567,14 @@ def add_hybrid_columns(
     )
     out["x_um"] = out["seg_xc"].astype(float) * pixel_pitch_um
     out["y_um"] = out["seg_yc"].astype(float) * pixel_pitch_um
-    out["z_um"] = (out["slice"].astype(float) - 1.0) * slice_spacing_um
+    position = out.get("slice_refined", out["slice"])
+    out["z_um"] = (position.astype(float) - 1.0) * slice_spacing_um
     out["depth_um"] = reconstruction_start_um + out["z_um"]
     return out, int(fallback.sum())
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | None = None) -> None:
+    args = parse_args(argv)
     run_dir = repo_path(args.run_dir)
     acquisition = AcquisitionConfig.load(repo_path(args.acquisition_config))
     frame_record_list = acquisition.frame_records()
@@ -532,28 +592,107 @@ def main() -> None:
     depth_checkpoint = repo_path(args.depth_checkpoint)
     depth_fallback_checkpoint = repo_path(args.depth_fallback_checkpoint)
     slice_weights = repo_path(args.slice_diam_weights)
+    use_radial = args.depth_scorer in ("radial", "complex")
+    if use_radial:
+        if not args.local_refinement or args.depth_router:
+            raise ValueError("Radial depth requires --local-refinement and --no-depth-router")
+        if args.model_backend != "torch" or args.depth_cuda_graphs:
+            raise ValueError("Radial depth requires --model-backend torch and --no-depth-cuda-graphs")
+    if args.local_refinement and (args.crop_size != CROP or not args.slice_diam_frame_batch):
+        raise ValueError("Local focus refinement requires 64 px crops and frame-batched diameter inference")
+    calibration_path = repo_path(args.diameter_calibration) if args.diameter_calibration else None
+    axial_path = repo_path(args.axial_correction) if args.axial_correction is not None else None
+    pair_path = repo_path(args.focus_comparison) if args.focus_comparison is not None else None
+    if pair_path:
+        validate_focus_comparison(
+            axial_path is not None, args.complex_field_cache_mib, args.complex_max_candidates, args.slice_step,
+        )
+    rim_path = repo_path(args.rim_correction) if args.rim_correction is not None else None
+    if rim_path:
+        validate_rim_correction(
+            pair_path is not None, args.diam_model_backend, args.slice_start, args.slice_end,
+        )
+        if acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024:
+            raise ValueError("Rim correction requires 1024 px images and 1024 slices")
+    frame_path = repo_path(args.frame_correction) if args.frame_correction is not None else None
+    if frame_path:
+        validate_frame_correction(
+            pair_path is not None, args.phase_centroids, args.slice_start, args.slice_end,
+        )
+        if acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024:
+            raise ValueError("Frame correction requires 1024 px images and 1024 slices")
+    if axial_path and (args.depth_scorer != "complex" or calibration_path):
+        raise ValueError("Axial correction requires complex depth without four-view calibration")
+    if frame_path and acquisition.mode == "single_gabor":
+        raise ValueError("Frame correction requires dual-camera phase retrieval")
+    calibration = DiameterCalibration.load(calibration_path, slice_weights) if calibration_path else None
+    calibration_hash = sha256_file(calibration_path) if calibration_path else None
     depth_checkpoint_id = portable_model_id(depth_checkpoint)
     depth_fallback_checkpoint_id = portable_model_id(depth_fallback_checkpoint)
     slice_weights_id = portable_model_id(slice_weights)
 
     device = torch.device(args.device if torch.cuda.is_available() or not str(args.device).startswith("cuda") else "cpu")
+    validate_complex_options(args.depth_scorer, args.complex_field_cache_mib, args.complex_max_candidates)
+    if args.fused_radial_reductions and (not use_radial or device.type != "cuda"):
+        raise ValueError("--fused-radial-reductions requires radial or complex depth on a CUDA device")
     if device.type == "cuda":
         torch.cuda.set_device(device)
-        torch.backends.cudnn.benchmark = True
-        torch.backends.cuda.matmul.allow_tf32 = True
+        # Refined inference sees a different tail batch on almost every frame.
+        # Exhaustive convolution tuning for these one-off shapes costs more than it saves.
+        torch.backends.cudnn.benchmark = not (
+            args.local_refinement and "torch" in (args.model_backend, args.diam_model_backend)
+        )
+        # Variance estimates in the annular descriptors subtract two nearly equal moments.
+        torch.backends.cuda.matmul.allow_tf32 = not use_radial
         torch.backends.cudnn.allow_tf32 = True
 
     setup, propagation, padlen = transfer_setup_for_padlen(acquisition, device, args.slices, args.padlen)
+    local_focus = None
+    if args.local_refinement:
+        local_focus = LocalFocus(
+            propagation, acquisition.optics.wavelength_um, acquisition.optics.pixel_pitch_um,
+            args.slice_block + int(use_radial), retain_fields=not args.complex_field_cache_mib,
+        )
+        if device.type == "cuda" and args.model_backend == "torch":
+            args.channels_last = True
 
-    depth_model, depth_info = load_depth_model(depth_checkpoint, device, False, args.channels_last)
-    if args.mask_radius_diam_scale is not None:
-        depth_info["mask_radius_diam_scale"] = float(args.mask_radius_diam_scale)
-    if args.mask_min_radius_px is not None:
-        depth_info["mask_min_radius_px"] = float(args.mask_min_radius_px)
-    if args.mask_softness_px is not None:
-        depth_info["mask_softness_px"] = float(args.mask_softness_px)
+    slices = slice_values(setup, args)
     args.batch_size = int(args.depth_batch_size)
-    depth_model, depth_compile_sec = optimize_model_backend(depth_model, depth_info, args, device)
+    radial = None
+    complex_focus = None
+    axial_model = None
+    if use_radial:
+        depth_compile_sec = 0.0
+        assert local_focus is not None
+        sampling = dict(
+            slice_step=args.slice_step, pixel_pitch_um=acquisition.optics.pixel_pitch_um, slice_spacing_um=setup.dz_um,
+        )
+        if args.depth_scorer == "complex":
+            depth_model, refiner, depth_info = load_complex_checkpoint(
+                depth_checkpoint, device, wavelength_um=acquisition.optics.wavelength_um, **sampling,
+            )
+            if axial_path:
+                axial_model = load_axial_checkpoint(
+                    axial_path, device, depth_path=depth_checkpoint, slice_step=args.slice_step,
+                    max_candidates=args.complex_max_candidates,
+                )
+            complex_focus = ComplexFocus(
+                depth_model, local_focus, slices, refiner, depth_info["margin"],
+                cache_mib=args.complex_field_cache_mib, max_candidates=args.complex_max_candidates,
+            )
+            radial = complex_focus
+        else:
+            depth_model, depth_info = load_radial_checkpoint(depth_checkpoint, device, **sampling)
+            radial = RadialFocus(depth_model, local_focus, slices)
+    else:
+        depth_model, depth_info = load_depth_model(depth_checkpoint, device, False, args.channels_last)
+        if args.mask_radius_diam_scale is not None:
+            depth_info["mask_radius_diam_scale"] = float(args.mask_radius_diam_scale)
+        if args.mask_min_radius_px is not None:
+            depth_info["mask_min_radius_px"] = float(args.mask_min_radius_px)
+        if args.mask_softness_px is not None:
+            depth_info["mask_softness_px"] = float(args.mask_softness_px)
+        depth_model, depth_compile_sec = optimize_model_backend(depth_model, depth_info, args, device)
     depth_fallback_model = None
     depth_fallback_info: dict[str, Any] = {
         "model_backend": "disabled",
@@ -570,6 +709,17 @@ def main() -> None:
 
     slice_model, slice_norm, slice_calibration_scale, slice_ckpt = load_slice_model(slice_weights, device)
     slice_model.eval()
+    area_model = isinstance(slice_model, AreaDiameterNet)
+    if area_model and (args.crop_size != CROP or not math.isclose(acquisition.optics.pixel_pitch_um, slice_model.pitch_um)):
+        raise ValueError("AreaDiameterNet requires 64 px crops at 10 um/px")
+    phase_diameter = isinstance(slice_model, PhaseAreaDiameterNet)
+    if args.phase_centroids and not phase_diameter:
+        raise ValueError("--phase-centroids requires the phase diameter checkpoint")
+    if phase_diameter and (complex_focus is None or calibration is not None):
+        raise ValueError("Phase diameter requires complex depth without four-view calibration")
+    estimator = CALIBRATION_METHOD if calibration else (slice_model.checkpoint_format if area_model else "single")
+    if (calibration or area_model) and device.type == "cuda" and args.diam_model_backend == "torch":
+        slice_model.to(memory_format=torch.channels_last)
     slice_model, slice_backend_info, slice_compile_sec = optimize_slice_model_backend(
         slice_model,
         backend=args.diam_model_backend,
@@ -578,8 +728,45 @@ def main() -> None:
         crop_size=int(args.crop_size),
     )
 
+    pair = None
+    if pair_path:
+        if axial_model is None or complex_focus is None or not phase_diameter or not axial_path:
+            raise ValueError("Focus comparison requires axial and phase diameter models")
+        ranker = PairRanker(pair_path, device, depth=depth_checkpoint, axial=axial_path, diameter=slice_weights)
+        pair = PairFocus(ranker, axial_model, slice_model, slice_calibration_scale)
+        complex_focus.pair = pair
+
+    rim_model = None
+    if rim_path and pair_path:
+        from src.diam.rim import RimCorrection, append_rim_estimates
+
+        rim_model = RimCorrection(rim_path, pair_path, device)
+
+    frame_model = None
+    frame_correction_sec = 0.0
+    if frame_path and pair_path:
+        from src.detection.frame_correction import FrameCorrection
+
+        frame_model = FrameCorrection(frame_path, pair_path)
+
+    def append_estimates(rows: pd.DataFrame) -> None:
+        nonlocal frame_correction_sec
+        if frame_model is not None:
+            t0 = time.perf_counter()
+            frame_model.append(rows, setup.z0_um)
+            frame_correction_sec += time.perf_counter() - t0
+
+    def predict(crops: torch.Tensor):
+        if calibration is not None:
+            return predict_diameter_batch(slice_model, crops, slice_norm, slice_calibration_scale, calibration)
+        return predict_diameter_batch(slice_model, crops, slice_norm, slice_calibration_scale)
+
     df = pd.read_csv(input_path, nrows=args.row_limit if args.row_limit > 0 else None)
     required = {"frame", "file", "seg_xc", "seg_yc", "diameter_um"}
+    if pair:
+        required.update(("conf", "xc", "yc", "diameter_px", "w", "h"))
+    if frame_model is not None:
+        required.update(("img_w", "img_h"))
     missing = sorted(required - set(df.columns))
     if missing:
         raise RuntimeError(f"{input_path} is missing required columns: {missing}")
@@ -587,46 +774,82 @@ def main() -> None:
     df["file"] = [normalized_image_name(v) for v in df["file"]]
     if "diameter_method" not in df.columns:
         raise RuntimeError(f"{input_path} is missing required router column: diameter_method")
-    router_to_fallback = (
-        args.depth_router
-        & df["diameter_method"].astype(str).str.contains("fallback", case=False, na=False)
+    small_bbox = (
+        df["diameter_method"].astype(str).str.contains("fallback", case=False, na=False)
         & (df["diameter_um"].astype(float) <= args.depth_router_max_diameter_um)
     ).to_numpy(bool)
+    router_to_fallback = args.depth_router & small_bbox
     groups = frame_groups(df, args.frames, args.only_file)
     if not groups:
         raise RuntimeError("No frames selected")
+    selected = np.concatenate([indices for _, indices in groups])
 
-    slices = slice_values(setup, args)
     offset = (padlen - setup.datlen) // 2
     missing_raw = sorted({Path(file_name).stem for file_name, _ in groups} - set(frame_records_by_stem))
     if missing_raw:
         raise FileNotFoundError(f"Detected MinIP frames have no matching raw holograms: {missing_raw[:10]}")
+    cached = wavefront_cache.consume(acquisition, propagation.initial_transfer.device) if wavefront_cache else {}
+    uncached = [
+        group for group in groups if frame_records_by_stem[Path(group[0]).stem] not in cached
+    ] if cached else groups
+    loaded_frames = 0
     prefetcher = (
         HoloPrefetcher(
-            groups,
+            uncached,
             acquisition,
             frame_records_by_stem,
             propagation,
             workers=args.prefetch_holo_workers,
             lookahead=args.prefetch_holo_frames,
         )
-        if args.prefetch_holo_workers > 0
+        if args.prefetch_holo_workers > 0 and uncached
         else None
     )
 
     roi_cropper: CudaRoiAbs2Cropper | None = None
+    radial_kernels = None
     roi_kernel_compile_sec = 0.0
     if device.type == "cuda":
         k0 = time.perf_counter()
-        roi_cropper = CudaRoiAbs2Cropper.build(device)
+        if args.fused_radial_reductions:
+            from src.common.cuda_radial import CudaRadialReductions
+
+            radial_kernels = CudaRadialReductions(device)
+            if complex_focus:
+                complex_focus.kernels = radial_kernels
+                complex_focus.model.input_kernels = radial_kernels
+                complex_focus.refiner.input_kernels = radial_kernels
+                if axial_model is not None:
+                    axial_model.input_kernels = radial_kernels
+                if phase_diameter:
+                    slice_model.input_kernels = radial_kernels
+        else:
+            roi_cropper = CudaRoiAbs2Cropper.build(device)
         roi_kernel_compile_sec = time.perf_counter() - k0
 
     best_slice = np.zeros((len(df),), dtype=np.int32)
     best_score = np.full((len(df),), -np.inf, dtype=np.float32)
+    coarse_slice = np.zeros_like(best_slice)
+    refined_slice = np.zeros(len(df), dtype=np.float64)
+    before_axial = np.zeros_like(refined_slice) if axial_model is not None else None
+    if pair:
+        rank_before_pair = np.zeros(len(df), dtype=np.int32)
+        pair_evaluated = np.zeros(len(df), dtype=bool)
+        pair_margin = np.zeros(len(df), dtype=np.float32)
+        if pair.ranker.geometry is not None:
+            rank_before_geometry = np.zeros(len(df), dtype=np.int32)
+            geometry_compared = np.zeros(len(df), dtype=bool)
+            geometry_margin = np.zeros(len(df), dtype=np.float64)
+    coarse_score = np.full_like(best_score, -np.inf)
+    if complex_focus:
+        candidate_rank = np.zeros(len(df), dtype=np.uint8)
+        focus_quality = np.zeros(len(df), dtype=np.float32)
     pred = np.full((len(df),), np.nan, dtype=np.float32)
     sigma = np.full((len(df),), np.nan, dtype=np.float32)
     pred_log = np.full((len(df),), np.nan, dtype=np.float32)
     sigma_log = np.full((len(df),), np.nan, dtype=np.float32)
+    rim_values = np.full((len(df), 3), np.nan, dtype=np.float32) if rim_model is not None else None
+    moments = np.full((len(df), 3), np.nan, dtype=np.float32) if args.phase_centroids else None
     recenter_x = df["seg_xc"].to_numpy(np.float32).copy()
     recenter_y = df["seg_yc"].to_numpy(np.float32).copy()
     recenter_area = np.zeros((len(df),), dtype=np.int32)
@@ -643,34 +866,115 @@ def main() -> None:
     unique_frame_slices = 0
     final_fallback_count = 0
     csv_writer_close_sec = 0.0
+    polars_rows = 0
     csv_writer_put_wait_sec = [0.0]
     csv_writer: AsyncCsvWriter | None = None
-    depth_stream_chunks: list[pd.DataFrame] = []
-    slice_stream_chunks: list[pd.DataFrame] = []
-    final_stream_chunks: list[pd.DataFrame] = []
-    if args.stream_csv_writes:
-        writer_paths = {"depth": depth_output, "slice": slice_output}
-        if final_output is not None:
-            writer_paths["final"] = final_output
-        csv_writer = AsyncCsvWriter(writer_paths, max_queue=args.stream_write_queue_size)
 
-    def flush_stream_chunks(force: bool = False) -> None:
-        if csv_writer is None or not depth_stream_chunks:
-            return
-        if not force and len(depth_stream_chunks) < max(1, args.stream_write_chunk_frames):
-            return
-        item = {
-            "depth": pd.concat(depth_stream_chunks, ignore_index=True),
-            "slice": pd.concat(slice_stream_chunks, ignore_index=True),
-        }
+    def add_depth_columns(out: pd.DataFrame, selection: np.ndarray) -> None:
+        out["slice"] = best_slice[selection]
+        position = refined_slice[selection] if local_focus else best_slice[selection].astype(np.float64)
+        out["depth_um"] = setup.z0_um + (position - 1.0) * setup.dz_um
+        out["model_score"] = best_score[selection]
+        out["depth_method"] = "focus_score_model_argmax"
+        if local_focus:
+            out["coarse_slice"] = coarse_slice[selection]
+            out["coarse_score"] = coarse_score[selection]
+            out["small_bbox_contrast"] = False if radial else small_bbox[selection]
+            out["slice_refined"] = position
+            out["depth_method"] = "radial_rank_local_gradient" if radial else "focus_score_radial_contrast_local_gradient"
+        if complex_focus:
+            out["depth_method"] = "radial_complex_scan" if complex_focus.refiner.scan else "radial_complex"
+            out["depth_candidate_rank"] = candidate_rank[selection]
+            out["depth_quality_score"] = focus_quality[selection]
+            if before_axial is not None:
+                out["depth_method"] = "radial_complex_scan_axial" if complex_focus.refiner.scan else "radial_complex_axial"
+                out["slice_before_axial"] = before_axial[selection]
+                out["axial_correction_um"] = (position - before_axial[selection]) * setup.dz_um
+            if pair:
+                out["depth_method"] = "radial_complex_pair_axial"
+                out["rank_before_comparison"] = rank_before_pair[selection]
+                out["focus_compared"] = pair_evaluated[selection]
+                out["focus_comparison_margin"] = pair_margin[selection]
+                if pair.ranker.geometry is not None:
+                    out["depth_method"] = "radial_complex_pair_geometry_axial"
+                    out["rank_before_geometry"] = rank_before_geometry[selection]
+                    out["geometry_compared"] = geometry_compared[selection]
+                    out["geometry_margin"] = geometry_margin[selection]
+        out["depth_router_source"] = (
+            "radial_primary" if radial else np.where(router_to_fallback[selection], "baseline_fallback", "robust_primary")
+        )
+        out["depth_primary_checkpoint"] = depth_checkpoint_id
+        out["depth_fallback_checkpoint"] = depth_fallback_checkpoint_id
+        if radial_kernels is not None:
+            out["model_crop_method"] = "cuda_radial_abs2_centered_64px_valid_region_mean_padding"
+        elif roi_cropper is not None:
+            out["model_crop_method"] = "cuda_field_roi_abs2_centered_64px_valid_region_mean_padding"
+        else:
+            out["model_crop_method"] = "torch_full_intensity_centered_64px_valid_region_mean_padding"
+
+    def add_diameter_source(out: pd.DataFrame, selection: np.ndarray) -> None:
+        out["slice_diam_model"] = slice_weights_id
+        out["slice_diam_input_depth"] = "depth_and_slice_fused.slice_refined" if local_focus else "depth_and_slice_fused.slice"
+        if calibration or area_model:
+            out["slice_diam_estimator"] = estimator
+        if calibration:
+            out["slice_diam_calibration_sha256"] = calibration_hash
+        if moments is not None:
+            local = moments[selection]
+            if not np.isfinite(local).all():
+                raise ValueError("Invalid phase centroid measurements")
+            # These are the origins used by crop_start_xy_tensors before any recentering.
+            origin = np.rint(out[["seg_xc", "seg_yc"]].to_numpy(np.float64) - CROP / 2)
+            out[["phase_x_px", "phase_y_px"]] = origin + local[:, :2]
+            out["phase_mask_softness"] = local[:, 2]
+
+    def output_tables(selection: np.ndarray) -> dict[str, pd.DataFrame]:
+        # All predictions are stored at their input row indices. Gather them once
+        # per output chunk, in the original order of rows within each frame.
+        nonlocal final_fallback_count
+        tables = {}
+        depth = df.loc[selection].reset_index(drop=True)
+        add_depth_columns(depth, selection)
+        if not args.final_only:
+            tables["depth"] = depth
+        measured = depth if args.final_only else depth.copy()
+        measured["slice_diam_pred_um"] = pred[selection]
+        measured["slice_diam_sigma_um"] = sigma[selection]
+        measured["slice_diam_pred_log"] = pred_log[selection]
+        measured["slice_diam_sigma_log"] = sigma_log[selection]
+        add_diameter_source(measured, selection)
+        if args.recenter_on_slice:
+            measured = add_recenter_columns(
+                measured, selection, recenter_x, recenter_y, recenter_method, recenter_area,
+            )
+        if not args.final_only:
+            tables["slice"] = measured
         if final_output is not None:
-            item["final"] = pd.concat(final_stream_chunks, ignore_index=True)
-        q0 = time.perf_counter()
-        csv_writer.write(item)
-        csv_writer_put_wait_sec[0] += time.perf_counter() - q0
-        depth_stream_chunks.clear()
-        slice_stream_chunks.clear()
-        final_stream_chunks.clear()
+            final, count = add_hybrid_columns(
+                measured,
+                ratio_threshold=args.hybrid_ratio_threshold,
+                min_bbox_side_um=args.hybrid_min_bbox_side_um,
+                pixel_pitch_um=acquisition.optics.pixel_pitch_um,
+                reconstruction_start_um=acquisition.optics.reconstruction_start_um,
+                slice_spacing_um=acquisition.optics.slice_spacing_um,
+                enabled=args.diameter_underprediction_fallback,
+            )
+            final_fallback_count += count
+            if rim_values is not None:
+                append_rim_estimates(final, rim_values[selection], setup.z0_um)
+            append_estimates(final)
+            tables["final"] = final
+        return tables
+
+    writer_paths = {} if args.final_only else {"depth": depth_output, "slice": slice_output}
+    if final_output is not None:
+        writer_paths["final"] = final_output
+    if args.stream_csv_writes:
+        csv_writer = AsyncCsvWriter(
+            writer_paths, max_queue=args.stream_write_queue_size, particle_csv_backend=args.particle_csv_backend,
+        )
+    chunk_frames = max(1, args.stream_write_chunk_frames)
+    chunk_start = chunk_stop = 0
 
     started = time.perf_counter()
 
@@ -732,35 +1036,47 @@ def main() -> None:
                 )
         return CudaGraphScorer(score, enabled=bool(args.depth_cuda_graphs and len(slices) >= 2 * args.slice_block))
 
-    reuse_depth_crops = bool(args.reuse_depth_crops and args.slice_diam_frame_batch and not args.recenter_on_slice)
+    reuse_depth_crops = bool(
+        not local_focus and args.reuse_depth_crops and args.slice_diam_frame_batch and not args.recenter_on_slice
+    )
     with torch.inference_mode(), ReconstructionIFFT(
         padlen, device, enabled=args.fuse_ifft_normalization,
     ) as reconstruction_ifft:
+        field_cache = complex_focus.cache if complex_focus else None
+        scale_central = field_cache is not None and radial_kernels is not None and not reconstruction_ifft.active
+        # One optical setup per run. The complex cache supplies the final diameter crops,
+        # so this path has no second pass that needs the unmodified starting spectrum.
+        compact_steps = scale_central and args.depth_inplace_propagation
+        depth_steps: dict[int, tuple[torch.Tensor, bool]] = {}
         for frame_i, (file_name, indices) in enumerate(groups, start=1):
             rows = df.loc[indices].reset_index(drop=True)
             frame_route_to_fallback = torch.from_numpy(router_to_fallback[indices]).to(device=device)
             nrows = len(rows)
             diam_frame = torch.from_numpy(rows["diameter_um"].to_numpy(np.float32)).to(device=device)
-            if roi_cropper is not None:
+            if roi_cropper is not None or radial_kernels is not None:
                 x0, y0 = crop_start_xy_tensors(rows, args.crop_size, device)
                 x_idx = y_idx = valid = None
             else:
                 x_idx, y_idx, valid = crop_start_tensors(rows, args.crop_size, setup.datlen, device)
                 x0 = y0 = None
+            if local_focus:
+                if x0 is None:
+                    x0, y0 = crop_start_xy_tensors(rows, args.crop_size, device)
+                if radial:
+                    radial.begin_frame(x0, y0, rows)
+                else:
+                    local_focus.begin_frame(x0, y0, torch.from_numpy(small_bbox[indices]).to(device))
 
             h0 = time.perf_counter()
-            if prefetcher is None:
-                record = frame_records_by_stem[Path(file_name).stem]
-                primary_np, secondary_np = load_frame_arrays(acquisition, record, propagation)
-            else:
-                primary_np, secondary_np = prefetcher.get(frame_i - 1)
-            d_holo = compute_holo_from_arrays(
-                primary_np,
-                secondary_np,
-                acquisition,
-                propagation,
-                device,
-            )
+            record = frame_records_by_stem[Path(file_name).stem]
+            d_holo = cached.get(record)
+            if d_holo is None:
+                if prefetcher is None:
+                    primary_np, secondary_np = load_frame_arrays(acquisition, record, propagation)
+                else:
+                    primary_np, secondary_np = prefetcher.get(loaded_frames)
+                loaded_frames += 1
+                d_holo = compute_holo_from_arrays(primary_np, secondary_np, acquisition, propagation, device)
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             holo_times.append(time.perf_counter() - h0)
@@ -774,7 +1090,7 @@ def main() -> None:
             padded[offset : offset + setup.datlen, offset : offset + setup.datlen] = d_holo
             base_freq = fft2(padded, args.fft_backend) * setup.d_tf_unshifted
 
-            freq = base_freq.clone() if args.depth_inplace_propagation else base_freq
+            freq = base_freq.clone() if args.depth_inplace_propagation and not compact_steps else base_freq
             if slices[0] > 1:
                 initial_transfer = setup.d_slice_unshifted ** int(slices[0] - 1)
                 if args.depth_inplace_propagation:
@@ -786,10 +1102,10 @@ def main() -> None:
             frame_best_score = torch.full((nrows,), -torch.inf, device=device, dtype=torch.float32)
             frame_best_crops = None
             step_cache: dict[int, torch.Tensor] = {}
-            has_fallback = bool(frame_route_to_fallback.any().item())
+            has_fallback = args.depth_router and bool(frame_route_to_fallback.any().item())
 
             d0 = time.perf_counter()
-            primary_scorer = make_scorer(depth_model, depth_info)
+            primary_scorer = None if radial else make_scorer(depth_model, depth_info)
             fallback_scorer = make_scorer(depth_fallback_model, depth_fallback_info) if has_fallback else None
             block_crops: list[torch.Tensor] = []
             block_slices: list[int] = []
@@ -797,6 +1113,9 @@ def main() -> None:
             reuse_depth_buffers = bool(args.depth_buffer_reuse and roi_cropper is not None)
             depth_crop_buffer = None
             depth_diam_buffer = None
+            profile_buffer = None
+            if radial_kernels is not None:
+                profile_buffer = torch.empty((args.slice_block, nrows, PROFILE_SIZE), device=device, dtype=torch.float32)
             if reuse_depth_buffers:
                 depth_crop_buffer = torch.empty(
                     (args.slice_block, nrows, args.crop_size, args.crop_size),
@@ -807,6 +1126,13 @@ def main() -> None:
 
             def score_depth_block() -> None:
                 nonlocal block_count, depth_crops_scored, frame_best_crops
+                if profile_buffer is not None:
+                    if block_count:
+                        assert radial is not None
+                        radial.score_profiles(profile_buffer[:block_count])
+                        depth_crops_scored += block_count * nrows
+                        block_count = 0
+                    return
                 count = block_count if reuse_depth_buffers else len(block_crops)
                 if count <= 0:
                     return
@@ -818,6 +1144,14 @@ def main() -> None:
                 else:
                     crops = torch.cat(block_crops, dim=0)
                     diam = diam_frame.repeat(count)
+                if radial:
+                    radial.score_block(crops.view(count, nrows, CROP, CROP))
+                    depth_crops_scored += count * nrows
+                    block_crops.clear()
+                    block_slices.clear()
+                    block_count = 0
+                    return
+                assert primary_scorer is not None
                 scores = primary_scorer(crops, diam).view(count, nrows)
                 if has_fallback:
                     if depth_fallback_model is None:
@@ -829,7 +1163,10 @@ def main() -> None:
                     assert fallback_scorer is not None
                     fallback_scores = fallback_scorer(fallback_crops, fallback_diam).view(count, -1)
                     scores[:, frame_route_to_fallback] = fallback_scores
-                values, arg = scores.max(dim=0)
+                if local_focus:
+                    values, arg = local_focus.select(crops, scores, frame_best_score)
+                else:
+                    values, arg = scores.max(dim=0)
                 improve = values > frame_best_score
                 slice_tensor = torch.tensor(block_slices, device=device, dtype=torch.int32)
                 candidate_slices = slice_tensor[arg]
@@ -846,6 +1183,23 @@ def main() -> None:
 
             def collect_depth_crop(field: torch.Tensor, zi: int) -> None:
                 nonlocal block_count
+                profile_offset = offset
+                if field_cache is not None:
+                    cached = field_cache.store(field, normalized=not scale_central)
+                    if radial_kernels is not None:
+                        field, profile_offset = cached, field_cache.margin
+                elif local_focus:
+                    # The fused inverse plan owns and reuses its output buffer.
+                    local_focus.fields[block_count + int(use_radial)].copy_(field)
+                if radial_kernels is not None:
+                    assert profile_buffer is not None and x0 is not None and y0 is not None
+                    radial_kernels.profiles(
+                        field.contiguous(), x0, y0, setup.datlen, profile_offset, profile_buffer[block_count]
+                    )
+                    block_count += 1
+                    if block_count == args.slice_block:
+                        score_depth_block()
+                    return
                 if roi_cropper is not None:
                     if x0 is None or y0 is None:
                         raise RuntimeError("CUDA crop coordinates missing")
@@ -876,23 +1230,73 @@ def main() -> None:
             for zi in slices:
                 gap = int(zi - current_slice)
                 if gap > 0:
-                    step_transfer = step_cache.get(gap)
-                    if step_transfer is None:
-                        step_transfer = setup.d_slice_unshifted ** gap
-                        step_cache[gap] = step_transfer
-                    if args.depth_inplace_propagation:
-                        freq.mul_(step_transfer)
+                    if compact_steps and radial_kernels is not None:
+                        radial_kernels.propagate(freq, setup.d_slice_unshifted, gap, depth_steps)
                     else:
-                        freq = freq * step_transfer
+                        step_transfer = step_cache.get(gap)
+                        if step_transfer is None:
+                            step_transfer = setup.d_slice_unshifted ** gap
+                            step_cache[gap] = step_transfer
+                        if args.depth_inplace_propagation:
+                            freq.mul_(step_transfer)
+                        else:
+                            freq = freq * step_transfer
                     current_slice = int(zi)
-                collect_depth_crop(reconstruction_ifft(freq), int(zi))
+                # Only the cropped central field is consumed on this path.
+                collect_depth_crop(
+                    torch.fft.ifft2(freq, norm="forward") if scale_central else reconstruction_ifft(freq), int(zi)
+                )
 
             score_depth_block()
+
+            if radial:
+                frame_best_slice, frame_best_score = radial.finish()
+            if local_focus:
+                if complex_focus:
+                    # Keep spectra local to this frame and reuse exactly the same FFT batches after correction.
+                    spectra = (
+                        complex_focus.winning_spectra()
+                        if axial_model is not None and radial_kernels is not None else None
+                    )
+                    positions, frame_best_crops = complex_focus.refocus(
+                        frame_best_slice, include_phase=phase_diameter or axial_model is not None, spectra=spectra,
+                    )
+                    if axial_model is not None:
+                        features = axial_features(
+                            positions, frame_best_slice, frame_best_score, local_focus.raw_score, diam_frame,
+                        )
+                        dz = axial_model.predict(frame_best_crops, features)
+                        before_axial[indices] = positions.cpu().numpy()
+                        positions, frame_best_crops = complex_focus.refocus(
+                            frame_best_slice, include_phase=phase_diameter, shift_slices=dz / setup.dz_um, spectra=spectra,
+                        )
+                    del spectra
+                    candidate_rank[indices] = complex_focus.picked.cpu().numpy() + 1
+                    focus_quality[indices] = complex_focus.quality.cpu().numpy()
+                    if pair:
+                        rank_before_pair[indices] = pair.original.cpu().numpy() + 1
+                        pair_evaluated[indices] = pair.eligible.cpu().numpy()
+                        pair_margin[indices] = pair.margin.cpu().numpy()
+                        if pair.review is not None:
+                            rank_before_geometry[indices] = pair.review.previous_rank
+                            geometry_compared[indices] = pair.review.compared
+                            geometry_margin[indices] = pair.review.margin
+                else:
+                    positions, frame_best_crops = local_focus.refine(
+                        frame_best_slice, slices[0], slices[-1],
+                        reduction=radial_kernels.sharpness if radial_kernels is not None else None,
+                    )
+                coarse_slice[indices] = frame_best_slice.cpu().numpy()
+                coarse_score[indices] = frame_best_score.cpu().numpy()
+                refined_slice[indices] = positions.cpu().numpy()
+                frame_best_slice = positions.round().int()
+                frame_best_score = local_focus.raw_score
 
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             depth_times.append(time.perf_counter() - d0)
-            graph_stats.append(primary_scorer.stats())
+            if primary_scorer is not None:
+                graph_stats.append(primary_scorer.stats())
             if fallback_scorer is not None:
                 graph_stats.append(fallback_scorer.stats())
 
@@ -900,10 +1304,6 @@ def main() -> None:
             frame_best_score_np = frame_best_score.cpu().numpy().astype(np.float32)
             best_slice[indices] = frame_best_slice_np
             best_score[indices] = frame_best_score_np
-            frame_pred = np.full(nrows, np.nan, dtype=np.float32)
-            frame_sigma = np.full(nrows, np.nan, dtype=np.float32)
-            frame_pred_log = np.full(nrows, np.nan, dtype=np.float32)
-            frame_sigma_log = np.full(nrows, np.nan, dtype=np.float32)
             frame_recenter_crops: list[torch.Tensor] = []
             frame_recenter_indices: list[np.ndarray] = []
             frame_recenter_x0: list[np.ndarray] = []
@@ -916,17 +1316,32 @@ def main() -> None:
             frame_recenter_yc: list[np.ndarray] = []
             frame_diam_crops: list[torch.Tensor] = []
             frame_diam_indices: list[np.ndarray] = []
-            frame_diam_positions: list[np.ndarray] = []
             frame_recenter_elapsed = 0.0
+
+            def collect_recenter(crops, local_indices, sub):
+                sub_x = sub["seg_xc"].to_numpy(np.float64)
+                sub_y = sub["seg_yc"].to_numpy(np.float64)
+                frame_recenter_crops.append(crops.detach())
+                frame_recenter_indices.append(local_indices.copy())
+                frame_recenter_x0.append(np.rint(sub_x - args.crop_size / 2))
+                frame_recenter_y0.append(np.rint(sub_y - args.crop_size / 2))
+                frame_recenter_x1.append(sub["x1"].to_numpy(np.float64))
+                frame_recenter_y1.append(sub["y1"].to_numpy(np.float64))
+                frame_recenter_x2.append(sub["x2"].to_numpy(np.float64))
+                frame_recenter_y2.append(sub["y2"].to_numpy(np.float64))
+                frame_recenter_xc.append(sub_x)
+                frame_recenter_yc.append(sub_y)
 
             s0 = time.perf_counter()
             if frame_best_crops is not None:
+                if args.recenter_on_slice:
+                    # Recentring always operates on unquantized intensity.
+                    collect_recenter(frame_best_crops[:, 0] if phase_diameter else frame_best_crops, indices, rows)
                 # Match the original order: increasing selected depth, then row
                 # order within that depth. Diameter engine batches stay identical.
                 order = np.argsort(frame_best_slice_np, kind="stable")
                 frame_diam_crops = [frame_best_crops[torch.as_tensor(order, device=device)]]
                 frame_diam_indices = [indices[order]]
-                frame_diam_positions = [order]
                 slice_crops_scored += nrows
                 unique_frame_slices += len(np.unique(frame_best_slice_np))
                 diameter_slices = []
@@ -966,70 +1381,46 @@ def main() -> None:
                     crops = centered_crops_with_mean_padding(central, x_idx_s, y_idx_s, valid_s)
 
                 if args.recenter_on_slice:
-                    sub_x = sub["seg_xc"].to_numpy(np.float64)
-                    sub_y = sub["seg_yc"].to_numpy(np.float64)
-                    if roi_cropper is not None:
-                        x0_np = x0_t.detach().cpu().numpy().astype(np.float64)
-                        y0_np = y0_t.detach().cpu().numpy().astype(np.float64)
-                    else:
-                        x0_np = np.rint(sub_x - args.crop_size / 2).astype(np.float64)
-                        y0_np = np.rint(sub_y - args.crop_size / 2).astype(np.float64)
-                    x1_np = sub["x1"].to_numpy(np.float64)
-                    y1_np = sub["y1"].to_numpy(np.float64)
-                    x2_np = sub["x2"].to_numpy(np.float64)
-                    y2_np = sub["y2"].to_numpy(np.float64)
-                    frame_recenter_crops.append(crops.detach())
-                    frame_recenter_indices.append(local_indices.copy())
-                    frame_recenter_x0.append(x0_np)
-                    frame_recenter_y0.append(y0_np)
-                    frame_recenter_x1.append(x1_np)
-                    frame_recenter_y1.append(y1_np)
-                    frame_recenter_x2.append(x2_np)
-                    frame_recenter_y2.append(y2_np)
-                    frame_recenter_xc.append(sub_x)
-                    frame_recenter_yc.append(sub_y)
+                    collect_recenter(crops, local_indices, sub)
 
                 if args.slice_diam_frame_batch:
                     frame_diam_crops.append(crops)
                     frame_diam_indices.append(local_indices.copy())
-                    frame_diam_positions.append(local_positions.copy())
                 else:
                     for start in range(0, len(local_indices), args.diam_batch_size):
                         end = min(start + args.diam_batch_size, len(local_indices))
-                        p_um, s_um, p_log, s_log = predict_diameter_batch(
-                            slice_model, crops[start:end], slice_norm, slice_calibration_scale
-                        )
+                        p_um, s_um, p_log, s_log = predict(crops[start:end])
                         pred[local_indices[start:end]] = p_um.astype(np.float32)
                         sigma[local_indices[start:end]] = s_um.astype(np.float32)
                         pred_log[local_indices[start:end]] = p_log.astype(np.float32)
                         sigma_log[local_indices[start:end]] = s_log.astype(np.float32)
-                        frame_positions = local_positions[start:end]
-                        frame_pred[frame_positions] = p_um.astype(np.float32)
-                        frame_sigma[frame_positions] = s_um.astype(np.float32)
-                        frame_pred_log[frame_positions] = p_log.astype(np.float32)
-                        frame_sigma_log[frame_positions] = s_log.astype(np.float32)
                 unique_frame_slices += 1
                 slice_crops_scored += int(len(local_indices))
 
             if args.slice_diam_frame_batch and frame_diam_crops:
                 all_diam_crops = torch.cat(frame_diam_crops, dim=0)
                 all_diam_indices = np.concatenate(frame_diam_indices)
-                all_diam_positions = np.concatenate(frame_diam_positions)
                 for start in range(0, len(all_diam_indices), args.diam_batch_size):
                     end = min(start + args.diam_batch_size, len(all_diam_indices))
-                    p_um, s_um, p_log, s_log = predict_diameter_batch(
-                        slice_model, all_diam_crops[start:end], slice_norm, slice_calibration_scale
-                    )
                     target_indices = all_diam_indices[start:end]
-                    target_positions = all_diam_positions[start:end]
+                    if moments is None and rim_values is None:
+                        p_um, s_um, p_log, s_log = predict(all_diam_crops[start:end])
+                    else:
+                        shape = (end - start, 3)
+                        batch_moments = np.empty(shape, dtype=np.float32) if moments is not None else None
+                        batch_rim = np.empty(shape, dtype=np.float32) if rim_values is not None else None
+                        p_um, s_um, p_log, s_log = predict_diameter_batch(
+                            slice_model, all_diam_crops[start:end], slice_norm, slice_calibration_scale,
+                            phase_moments=batch_moments, rim_model=rim_model, rim_output=batch_rim,
+                        )
+                        if moments is not None:
+                            moments[target_indices] = batch_moments
+                        if rim_values is not None:
+                            rim_values[target_indices] = batch_rim
                     pred[target_indices] = p_um.astype(np.float32)
                     sigma[target_indices] = s_um.astype(np.float32)
                     pred_log[target_indices] = p_log.astype(np.float32)
                     sigma_log[target_indices] = s_log.astype(np.float32)
-                    frame_pred[target_positions] = p_um.astype(np.float32)
-                    frame_sigma[target_positions] = s_um.astype(np.float32)
-                    frame_pred_log[target_positions] = p_log.astype(np.float32)
-                    frame_sigma_log[target_positions] = s_log.astype(np.float32)
 
             if args.recenter_on_slice and frame_recenter_crops:
                 r0 = time.perf_counter()
@@ -1069,130 +1460,53 @@ def main() -> None:
             slice_times.append(time.perf_counter() - s0)
 
             if csv_writer is not None:
-                depth_frame = df.loc[indices].copy()
-                depth_frame["slice"] = frame_best_slice_np
-                depth_frame["depth_um"] = setup.z0_um + (frame_best_slice_np.astype(np.float64) - 1.0) * setup.dz_um
-                depth_frame["model_score"] = frame_best_score_np
-                depth_frame["depth_method"] = "focus_score_model_argmax"
-                depth_frame["depth_router_source"] = np.where(
-                    router_to_fallback[indices], "baseline_fallback", "robust_primary"
-                )
-                depth_frame["depth_primary_checkpoint"] = depth_checkpoint_id
-                depth_frame["depth_fallback_checkpoint"] = depth_fallback_checkpoint_id
-                depth_frame["model_crop_method"] = (
-                    "cuda_field_roi_abs2_centered_64px_valid_region_mean_padding"
-                    if roi_cropper is not None
-                    else "torch_full_intensity_centered_64px_valid_region_mean_padding"
-                )
-                slice_frame = depth_frame.copy()
-                slice_frame["slice_diam_pred_um"] = frame_pred
-                slice_frame["slice_diam_sigma_um"] = frame_sigma
-                slice_frame["slice_diam_pred_log"] = frame_pred_log
-                slice_frame["slice_diam_sigma_log"] = frame_sigma_log
-                slice_frame["slice_diam_model"] = slice_weights_id
-                slice_frame["slice_diam_input_depth"] = "depth_and_slice_fused.slice"
-                if args.recenter_on_slice:
-                    slice_frame = add_recenter_columns(
-                        slice_frame,
-                        indices,
-                        recenter_x,
-                        recenter_y,
-                        recenter_method,
-                        recenter_area,
-                    )
-                depth_stream_chunks.append(depth_frame)
-                slice_stream_chunks.append(slice_frame)
-                if final_output is not None:
-                    final_frame, fallback_count = add_hybrid_columns(
-                        slice_frame,
-                        ratio_threshold=args.hybrid_ratio_threshold,
-                        min_bbox_side_um=args.hybrid_min_bbox_side_um,
-                        pixel_pitch_um=acquisition.optics.pixel_pitch_um,
-                        reconstruction_start_um=acquisition.optics.reconstruction_start_um,
-                        slice_spacing_um=acquisition.optics.slice_spacing_um,
-                        enabled=args.diameter_underprediction_fallback,
-                    )
-                    final_fallback_count += fallback_count
-                    final_stream_chunks.append(final_frame)
-                flush_stream_chunks(force=False)
+                # selected concatenates these exact groups. A frame must never
+                # straddle two writes, including the final partial chunk.
+                chunk_stop += nrows
+                if frame_i % chunk_frames == 0 or frame_i == len(groups):
+                    tables = output_tables(selected[chunk_start:chunk_stop])
+                    q0 = time.perf_counter()
+                    csv_writer.write(tables)
+                    csv_writer_put_wait_sec[0] += time.perf_counter() - q0
+                    del tables
+                    chunk_start = chunk_stop
 
     if prefetcher is not None:
         prefetcher.close()
 
     if csv_writer is not None:
-        flush_stream_chunks(force=True)
         csv_writer_close_sec = csv_writer.close()
+        polars_rows = csv_writer.polars_rows
     else:
-        depth_out = df.copy()
-        depth_out["slice"] = best_slice
-        depth_out["depth_um"] = setup.z0_um + (best_slice.astype(np.float64) - 1.0) * setup.dz_um
-        depth_out["model_score"] = best_score
-        depth_out["depth_method"] = "focus_score_model_argmax"
-        depth_out["depth_router_source"] = np.where(router_to_fallback, "baseline_fallback", "robust_primary")
-        depth_out["depth_primary_checkpoint"] = depth_checkpoint_id
-        depth_out["depth_fallback_checkpoint"] = depth_fallback_checkpoint_id
-        depth_out["model_crop_method"] = (
-            "cuda_field_roi_abs2_centered_64px_valid_region_mean_padding"
-            if roi_cropper is not None
-            else "torch_full_intensity_centered_64px_valid_region_mean_padding"
-        )
-        depth_output.parent.mkdir(parents=True, exist_ok=True)
-        depth_out.to_csv(depth_output, index=False)
+        for name, table in output_tables(selected).items():
+            path = writer_paths[name]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name == "final" and args.particle_csv_backend == "polars":
+                from src.detection.particle_csv import write_particle_csv
 
-        slice_out = depth_out.copy()
-        slice_out["slice_diam_pred_um"] = pred
-        slice_out["slice_diam_sigma_um"] = sigma
-        slice_out["slice_diam_pred_log"] = pred_log
-        slice_out["slice_diam_sigma_log"] = sigma_log
-        slice_out["slice_diam_model"] = slice_weights_id
-        slice_out["slice_diam_input_depth"] = "depth_and_slice_fused.slice"
-        if args.recenter_on_slice:
-            slice_out = add_recenter_columns(
-                slice_out,
-                np.arange(len(slice_out), dtype=np.int64),
-                recenter_x,
-                recenter_y,
-                recenter_method,
-                recenter_area,
-            )
-        slice_output.parent.mkdir(parents=True, exist_ok=True)
-        slice_out.to_csv(slice_output, index=False)
-
-        if final_output is not None:
-            final_out, final_fallback_count = add_hybrid_columns(
-                slice_out,
-                ratio_threshold=args.hybrid_ratio_threshold,
-                min_bbox_side_um=args.hybrid_min_bbox_side_um,
-                pixel_pitch_um=acquisition.optics.pixel_pitch_um,
-                reconstruction_start_um=acquisition.optics.reconstruction_start_um,
-                slice_spacing_um=acquisition.optics.slice_spacing_um,
-                enabled=args.diameter_underprediction_fallback,
-            )
-            final_output.parent.mkdir(parents=True, exist_ok=True)
-            final_out.to_csv(final_output, index=False)
+                with path.open("w", encoding="utf-8", newline="") as output:
+                    polars_rows = write_particle_csv(table, output, header=True)
+            else:
+                table.to_csv(path, index=False)
 
     elapsed = time.perf_counter() - started
     metrics = {
         "method": "fused_depth_model_and_slice_diameter_same_frame_holo",
         "input": str(input_path),
-        "depth_output": str(depth_output),
-        "slice_output": str(slice_output),
+        "intermediate_csv_written": not args.final_only,
+        "depth_output": None if args.final_only else str(depth_output),
+        "slice_output": None if args.final_only else str(slice_output),
         "final_output": str(final_output) if final_output is not None else None,
         "acquisition": acquisition.name,
         "acquisition_config": str(acquisition.source_path),
         "holography_mode": acquisition.mode,
-        "model_domain_warning": (
-            "Packaged depth and diameter checkpoints were trained on dual-camera phase-retrieval crops; "
-            "single-Gabor accuracy is not validated."
-            if acquisition.mode == "single_gabor"
-            else None
-        ),
+        "model_domain_warning": GABOR_MODEL_WARNING if acquisition.mode == "single_gabor" else None,
         "depth_checkpoint": depth_checkpoint_id,
         "depth_fallback_checkpoint": depth_fallback_checkpoint_id,
         "depth_router_enabled": bool(args.depth_router),
         "depth_router_rule": f"diameter_method contains fallback and diameter_um <= {args.depth_router_max_diameter_um:g}",
-        "depth_router_primary_count": int((~router_to_fallback).sum()),
-        "depth_router_fallback_count": int(router_to_fallback.sum()),
+        "depth_router_primary_count": int((~router_to_fallback[selected]).sum()),
+        "depth_router_fallback_count": int(router_to_fallback[selected].sum()),
         "slice_weights": slice_weights_id,
         "device": str(device),
         "rows": int(len(df)),
@@ -1202,8 +1516,34 @@ def main() -> None:
         "slice_start": int(slices[0]),
         "slice_end": int(slices[-1]),
         "slice_step": int(args.slice_step),
+        "local_refinement": bool(local_focus),
+        "depth_scorer": args.depth_scorer,
+        "small_bbox_contrast_count": int(small_bbox[selected].sum()) if local_focus and not radial else 0,
+        "local_planes_per_particle": 2 * RADIUS + 1 if local_focus and not complex_focus else 0,
+        "complex_field_cache_mib": args.complex_field_cache_mib,
+        "complex_field_cache_bytes": field_cache.fields.nbytes if field_cache is not None else 0,
+        "complex_scale_central": scale_central,
+        "complex_max_candidates": args.complex_max_candidates if complex_focus else 0,
+        "complex_candidates_scored": complex_focus.evaluated if complex_focus else 0,
+        "complex_candidates_switched": int((candidate_rank[selected] > 1).sum()) if complex_focus else 0,
+        "complex_scan_planes_per_candidate": 5 if complex_focus and complex_focus.refiner.scan else 0,
+        "focus_comparison_checkpoint": portable_model_id(pair_path) if pair_path else None,
+        "focus_comparison_sha256": sha256_file(pair_path) if pair_path else None,
+        "focus_comparison_crops": pair.evaluated if pair else 0,
+        "focus_geometry_reviews": (
+            int(geometry_compared[selected].sum()) if pair and pair.ranker.geometry is not None else 0
+        ),
+        "focus_geometry_switches": (
+            int((candidate_rank[selected] != rank_before_geometry[selected]).sum())
+            if pair and pair.ranker.geometry is not None else 0
+        ),
+        "focus_comparison_switches": int((candidate_rank[selected] != rank_before_pair[selected]).sum()) if pair else 0,
+        "axial_correction_checkpoint": portable_model_id(axial_path) if axial_path else None,
+        "axial_correction_sha256": sha256_file(axial_path) if axial_path else None,
+        "diameter_estimator": estimator,
+        "diameter_calibration_sha256": calibration_hash,
         "crop_size": int(args.crop_size),
-        "phase_retrieval_iterations": int(acquisition.reconstruction.phase_retrieval_iterations),
+        "phase_retrieval_iterations": acquisition.effective_phase_retrieval_iterations,
         "z0_um": float(setup.z0_um),
         "dz_um": float(setup.dz_um),
         "pixel_pitch_um": float(acquisition.optics.pixel_pitch_um),
@@ -1228,7 +1568,17 @@ def main() -> None:
         "depth_cuda_graph_capture_sec": sum(item["capture_sec"] for item in graph_stats),
         "depth_cuda_graph_fallbacks": sum(item["fallback_reason"] is not None for item in graph_stats),
         "diam_batch_size": int(args.diam_batch_size),
-        "roi_crop_backend": "cuda" if roi_cropper is not None else "torch",
+        "roi_crop_backend": "cuda" if roi_cropper is not None or radial_kernels is not None else "torch",
+        "fused_radial_reductions": radial_kernels is not None,
+        "fused_input_rows": radial_kernels.input_rows if radial_kernels is not None else {},
+        "fused_wave_rows": radial_kernels.wave_rows if radial_kernels is not None else {},
+        "cached_crop_rows": radial_kernels.cached_rows if radial_kernels is not None else {},
+        "fused_aperture_rows": radial_kernels.aperture_rows if radial_kernels is not None else 0,
+        "fused_context_rows": radial_kernels.context_rows if radial_kernels is not None else 0,
+        "fused_peak_rows": radial_kernels.peak_rows if radial_kernels is not None else 0,
+        "fused_shift_rows": radial_kernels.shift_rows if radial_kernels is not None else 0,
+        "quadrant_depth_steps": radial_kernels.quadrant_steps if radial_kernels is not None else 0,
+        "shared_fft_rows": complex_focus.shared_fft_rows if complex_focus else 0,
         "depth_model_backend": str(depth_info.get("model_backend", args.model_backend)),
         "depth_inference_precision": str(depth_info.get("inference_precision", "fp32")),
         "depth_model_compile_sec": float(depth_compile_sec),
@@ -1238,12 +1588,15 @@ def main() -> None:
         "slice_model_backend": str(slice_backend_info["model_backend"]),
         "slice_inference_precision": str(slice_backend_info["inference_precision"]),
         "slice_model_compile_sec": float(slice_compile_sec),
+        "slice_trt_optimization_level": slice_backend_info.get("trt_optimization_level"),
         "slice_trt_dynamic_max_batch": slice_backend_info["trt_dynamic_max_batch"],
         "roi_kernel_compile_sec": float(roi_kernel_compile_sec),
         "fft_backend": str(args.fft_backend),
         "stream_csv_writes": bool(args.stream_csv_writes),
         "stream_write_chunk_frames": int(args.stream_write_chunk_frames),
         "stream_write_queue_size": int(args.stream_write_queue_size),
+        "particle_csv_backend": args.particle_csv_backend,
+        "particle_csv_polars_rows": polars_rows,
         "csv_writer_close_sec": float(csv_writer_close_sec),
         "csv_writer_put_wait_sec": float(csv_writer_put_wait_sec[0]),
         "prefetch_holo_workers": int(args.prefetch_holo_workers),
@@ -1262,6 +1615,13 @@ def main() -> None:
         "unique_frame_slices": int(unique_frame_slices),
         "elapsed_sec": float(elapsed),
         "mean_holo_sec_per_frame": float(np.mean(holo_times)) if holo_times else None,
+        "wavefront_cache_hits": len(groups) - loaded_frames,
+        "phase_centroids": args.phase_centroids,
+        "rim_correction_checkpoint": portable_model_id(rim_path) if rim_path else None,
+        "rim_correction_sha256": sha256_file(rim_path) if rim_path else None,
+        "frame_correction_checkpoint": portable_model_id(frame_path) if frame_path else None,
+        "frame_correction_sha256": sha256_file(frame_path) if frame_path else None,
+        "frame_correction_sec": frame_correction_sec,
         "mean_depth_sec_per_frame": float(np.mean(depth_times)) if depth_times else None,
         "mean_slice_infer_sec_per_frame": float(np.mean(slice_times)) if slice_times else None,
         "depth_crops_per_sec": float(depth_crops_scored / sum(depth_times)) if sum(depth_times) > 0 else None,
@@ -1274,7 +1634,7 @@ def main() -> None:
         write_json(
             hybrid_metrics_output,
             {
-                "input": str(slice_output),
+                "input": None if args.final_only else str(slice_output),
                 "output": str(final_output),
                 "rows": int(len(df)),
                 "ratio_threshold": float(args.hybrid_ratio_threshold),

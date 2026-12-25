@@ -117,9 +117,38 @@ def evaluate(
     gate_px: float,
     dz_um: float,
     frame_stats_csv: Path | None = None,
+    *,
+    frame_corrected: bool = False,
+    rim_corrected: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     truth = load_truth(dataset)
     predictions = pd.read_csv(pipeline_csv)
+    # CSV slice numbers start at one. The simulator's z_slice is a continuous
+    # zero-based coordinate. Compare in the same relative physical frame.
+    z_source = "z_um"
+    diameter_source = "final_diameter_um"
+    if frame_corrected and rim_corrected:
+        raise ValueError("Choose one correction per evaluation")
+    if frame_corrected or rim_corrected:
+        kind = "frame" if frame_corrected else "rim"
+        z_source = f"{kind}_z_um"
+        diameter_source = f"{kind}_diameter_um"
+        if not {z_source, diameter_source}.issubset(predictions):
+            raise ValueError(f"Expected {z_source} and {diameter_source} for corrected evaluation")
+        diameter = predictions[diameter_source].to_numpy(float)
+        if not np.isfinite(diameter).all() or (diameter <= 0).any():
+            raise ValueError("Corrected diameters must be finite and positive")
+        z = predictions[z_source].to_numpy(float)
+        if not np.isfinite(z).all():
+            raise ValueError("Corrected depths must be finite")
+        predictions["z_um"] = z
+        predictions["final_diameter_um"] = diameter
+    elif "z_um" not in predictions:
+        if not math.isfinite(dz_um) or dz_um <= 0:
+            raise ValueError("dz_um must be finite and positive for slice-only predictions")
+        position = "slice_refined" if "slice_refined" in predictions else "slice"
+        z_source = f"one_based_{position}"
+        predictions["z_um"] = (predictions[position].astype(float) - 1.0) * dz_um
     if frame_stats_csv is None:
         candidate = pipeline_csv.parent / "frame_stats.csv"
         frame_stats_csv = candidate if candidate.is_file() else None
@@ -134,6 +163,8 @@ def evaluate(
             predictions["frame"].astype(int).isin(evaluated_frames)
         ].copy()
     rows: list[dict[str, Any]] = []
+    if not np.isfinite(predictions["z_um"].to_numpy(float)).all() or not np.isfinite(truth["z_um"].to_numpy(float)).all():
+        raise ValueError("Depth evaluation requires finite relative z_um values")
     duplicate_truths = 0
     association_counts: list[int] = []
     for frame, frame_truth in truth.groupby("frame", sort=True):
@@ -168,7 +199,8 @@ def evaluate(
                     "truth_diameter_um": float(t["diameter_um"]),
                     "truth_diameter_px": float(t["diameter_px"]),
                     "pred_slice": pred_slice,
-                    "depth_error_um": (pred_slice - float(t["z_slice"])) * dz_um,
+                    "pred_z_um": float(p["z_um"]),
+                    "depth_error_um": float(p["z_um"]) - float(t["z_um"]),
                     "contrast_diameter_um": float(p.get("diameter_um", np.nan)),
                     "contrast_diameter_error_um": float(p.get("diameter_um", np.nan)) - float(t["diameter_um"]),
                     "slice_diameter_um": float(p.get("slice_diam_pred_um", np.nan)),
@@ -190,6 +222,8 @@ def evaluate(
         "evaluated_frames": evaluated_frames,
         "evaluated_frame_count": len(evaluated_frames) if evaluated_frames is not None else None,
         "center_gate_px": gate_px,
+        "predicted_z_source": z_source,
+        "predicted_diameter_source": diameter_source,
         "truth_count": truth_count,
         "prediction_count": pred_count,
         "matched_count": match_count,
@@ -309,8 +343,11 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--pipeline-csv", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
+    correction = parser.add_mutually_exclusive_group()
+    correction.add_argument("--rim-corrected", action="store_true", help="Score rim_z_um and rim_diameter_um.")
+    correction.add_argument("--frame-corrected", action="store_true", help="Score frame_z_um and frame_diameter_um.")
     parser.add_argument("--center-gate-px", type=float, default=8.0)
-    parser.add_argument("--dz-um", type=float, default=100.0)
+    parser.add_argument("--dz-um", type=float, default=100.0, help="Spacing for legacy CSVs without relative z_um.")
     parser.add_argument(
         "--frame-stats-csv",
         type=Path,
@@ -325,6 +362,8 @@ def main() -> None:
         args.center_gate_px,
         args.dz_um,
         args.frame_stats_csv,
+        frame_corrected=args.frame_corrected,
+        rim_corrected=args.rim_corrected,
     )
     matched.to_csv(args.out_dir / "matched_predictions.csv", index=False)
     by_bin = pd.DataFrame(summary["by_diameter"])

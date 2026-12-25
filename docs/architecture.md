@@ -40,6 +40,7 @@ flowchart TD
 - `holod3/transforms.py` normalizes images and resolves built-in or user-provided transform functions.
 - `holod3/background.py` prepares corrected holograms and a shared acquisition for MinIP and depth/diameter inference.
 - `holod3/reconstruction.py` implements shared dual-camera phase retrieval, single-Gabor initialization, propagation setup, distortion calibration, and MinIP generation.
+- `holod3/minip_interpolation.py` plans the optional 32-tap complex-field approximation and checks its spectral response. `src/common/cuda_minip_interpolation.py` retains a ring of measured planes on the GPU. Only MinIP preparation uses this buffer.
 - `holod3/config.py` validates inference model/runtime/fallback policy.
 - `holod3/pipeline.py` exposes the Python facade and invokes the executable core.
 - `holod3/detector.py` exposes detector-only inference.
@@ -49,7 +50,7 @@ flowchart TD
 
 ## Executable core
 
-`src/pipeline/run_pipeline_fused.py` is the only complete pipeline entry point. It optionally corrects temporal backgrounds, materializes exact MinIP inputs, runs detector and ROI measurement stages, and invokes the fused depth/diameter core. Background estimation uses the complete acquisition while later stages process the selected frames. `src/preprocessing/` contains the two-pass numerical correction and optional CUDA median kernels.
+`src/pipeline/run_pipeline_fused.py` is the only complete pipeline entry point. It optionally corrects temporal backgrounds, prepares MinIP inputs, runs detector and ROI measurement stages, and invokes the fused depth/diameter core. The original presets use direct MinIP reconstruction. The [approximation requested by phase-overlap-i56](inference.md#approximate-minip-for-both-camera-modes) can change detector outputs. Background estimation uses the complete acquisition while later stages process the selected frames. `src/preprocessing/` contains the two-pass numerical correction and optional CUDA median kernels.
 
 `src/detection/depth_and_slice_fused.py` groups rows by frame, loads transformed raw holograms, creates a mode-specific wavefront, propagates through configured slices, crops particle regions, evaluates depth scores, selects a slice, and evaluates diameter without materializing a full 3D volume on disk.
 
@@ -65,8 +66,10 @@ The public coordinate convention is:
 
 - `x_um = seg_xc × pixel_pitch_um`
 - `y_um = seg_yc × pixel_pitch_um`
-- `z_um = (slice - 1) × slice_spacing_um`
+- `z_um = (position - 1) × slice_spacing_um`
 - `depth_um = reconstruction_start_um + z_um`
+
+The position is `slice` in the original presets. [Local refinement](refinement.md) uses `slice_refined` for physical coordinates and keeps a rounded integer `slice` for indexing. It propagates a small complex patch to the continuous position for the diameter input.
 
 ## Model roles
 

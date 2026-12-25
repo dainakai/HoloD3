@@ -33,6 +33,35 @@ def test_presets_use_semantic_model_paths_and_preserve_backend_policy() -> None:
     assert portable.runtime.device == "auto" and portable.runtime.yolo_device == "auto"
 
 
+@pytest.mark.parametrize(
+    "name,interpolate,taps",
+    [("phase-overlap", False, 32), ("phase-overlap-i32", True, 32), ("phase-overlap-i56", True, 56)],
+)
+def test_phase_overlap_presets_share_weights_and_only_change_projection(name, interpolate, taps):
+    base = PipelineConfig.preset("phase-overlap")
+    cfg = PipelineConfig.preset(name)
+    assert cfg == replace(
+        base,
+        preset_name=name,
+        runtime=replace(base.runtime, interpolate_minip=interpolate, minip_interpolation_taps=taps),
+    )
+    assert PipelineConfig.from_mapping(cfg.to_dict()) == cfg
+    assert cfg.models.yolo == PipelineConfig.preset("production").models.yolo
+    assert cfg.reconstruction.depth_scorer == "complex" and cfg.reconstruction.slice_step == 16
+    assert cfg.reconstruction.complex_max_candidates == 13 and cfg.reconstruction.phase_centroids
+    assert cfg.reconstruction.frame_correction is None and not cfg.fallbacks.depth_router
+    assert cfg.reconstruction.rim_correction == "models/experimental/phase-overlap/rim-large.pt"
+    for path in (
+        cfg.models.depth_primary, cfg.models.diameter, cfg.reconstruction.axial_correction,
+        cfg.reconstruction.focus_comparison, cfg.reconstruction.rim_correction,
+    ):
+        assert path.startswith("models/experimental/phase-overlap/")
+    assert cfg.runtime.inline_stages and cfg.runtime.fused_radial_reductions
+    assert cfg.runtime.depth_model_backend == cfg.runtime.diameter_model_backend == "torch"
+    assert cfg.runtime.particle_csv_backend == "polars"
+    assert PipelineConfig.preset().preset_name == "production"
+
+
 def test_cuda_graph_config_is_optional_and_boolean() -> None:
     mapping = PipelineConfig.preset("portable-torch").to_dict()
     del mapping["runtime"]["depth_cuda_graphs"]

@@ -14,7 +14,7 @@ import pandas as pd
 
 from holod3.acquisition import AcquisitionConfig
 from holod3.artifacts import load_production_manifest, verify_production_artifacts
-from holod3.config import PipelineConfig, repository_root, resolve_asset_path
+from holod3.config import PipelineConfig, RuntimeConfig, repository_root, resolve_asset_path
 from holod3.visualization import write_particle_animation
 
 
@@ -41,9 +41,23 @@ class PipelineResult:
 class HoloD3Pipeline:
     """Reusable interface to the validated detection, depth, and diameter chain."""
 
-    def __init__(self, config: PipelineConfig | str = "production") -> None:
+    def __init__(
+        self, config: PipelineConfig | str | None = None, *, phase_overlap: bool | None = None,
+    ) -> None:
+        self._automatic = config is None or config == "auto"
+        if not self._automatic and phase_overlap is not None:
+            raise ValueError("Choose a preset/config or phase_overlap, not both")
+        self._phase_overlap = phase_overlap
+        if self._automatic:
+            config = "production"
         self.config = PipelineConfig.preset(config) if isinstance(config, str) else config
         self.root = repository_root()
+
+    def config_for(self, acquisition: str | Path | AcquisitionConfig) -> PipelineConfig:
+        """Inspect the effective preset without binding a reusable pipeline to one camera mode."""
+        if self._automatic:
+            return PipelineConfig.for_acquisition(acquisition, phase_overlap=self._phase_overlap)
+        return self.config
 
     def verify(self, *, check_hash: bool = True) -> None:
         statuses = verify_production_artifacts(root=self.root, check_hash=check_hash)
@@ -108,10 +122,10 @@ class HoloD3Pipeline:
             )
             raise RuntimeError(f"Configured packaged artifact verification failed:\n{details}")
 
-    def resolve_runtime_devices(self) -> tuple[str, str]:
+    def resolve_runtime_devices(self, runtime: RuntimeConfig | None = None) -> tuple[str, str]:
         """Resolve the portable ``auto`` policy without changing strict presets."""
 
-        runtime = self.config.runtime
+        runtime = runtime or self.config.runtime
         if runtime.device != "auto" and runtime.yolo_device != "auto":
             return runtime.device, runtime.yolo_device
         import torch
@@ -149,12 +163,13 @@ class HoloD3Pipeline:
         if acquisition_config.source_path is None:
             raise ValueError("Subprocess execution requires an AcquisitionConfig loaded from a YAML file.")
         output = Path(run_dir).expanduser().resolve()
-        models = self.config.require_model_files(self.root)
-        detection = self.config.detection
-        reconstruction = self.config.reconstruction
-        fallbacks = self.config.fallbacks
-        runtime = self.config.runtime
-        device, yolo_device = self.resolve_runtime_devices()
+        config = self.config_for(acquisition_config)
+        models = config.require_model_files(self.root)
+        detection = config.detection
+        reconstruction = config.reconstruction
+        fallbacks = config.fallbacks
+        runtime = config.runtime
+        device, yolo_device = self.resolve_runtime_devices(runtime)
         command = [
             sys.executable,
             str(self.root / "src" / "pipeline" / "run_pipeline_fused.py"),
@@ -224,6 +239,58 @@ class HoloD3Pipeline:
             str(fallbacks.diameter_min_bbox_side_um),
         ]
         command.append("--bbox-fallback" if fallbacks.minip_bbox else "--no-bbox-fallback")
+        if not runtime.detector_cudnn_benchmark:
+            command.append("--no-detector-cudnn-benchmark")
+        if runtime.inline_stages:
+            command.append("--inline-stages")
+        if runtime.overlap_detection_roi:
+            command.append("--overlap-detection-roi")
+        if runtime.minip_io_workers:
+            command.extend(["--minip-io-workers", str(runtime.minip_io_workers)])
+        if runtime.wavefront_cache_mib:
+            command.extend(["--wavefront-cache-mib", str(runtime.wavefront_cache_mib)])
+        if runtime.fuse_minip_normalization:
+            command.append("--fuse-minip-normalization")
+        if runtime.interpolate_minip:
+            command.append("--interpolate-minip")
+        if runtime.minip_interpolation_taps != 32:
+            command.extend(["--minip-interpolation-taps", str(runtime.minip_interpolation_taps)])
+        if runtime.minip_interpolation_mib:
+            command.extend(["--minip-interpolation-mib", str(runtime.minip_interpolation_mib)])
+        if runtime.fused_radial_reductions and device.startswith("cuda"):
+            command.append("--fused-radial-reductions")
+        if reconstruction.depth_scorer != "focus":
+            command.extend(["--depth-scorer", reconstruction.depth_scorer])
+        if runtime.complex_field_cache_mib:
+            command.extend(["--complex-field-cache-mib", str(runtime.complex_field_cache_mib)])
+            command.extend(["--complex-max-candidates", str(reconstruction.complex_max_candidates)])
+        if reconstruction.local_refinement:
+            command.append("--local-refinement")
+        if reconstruction.phase_centroids:
+            command.append("--phase-centroids")
+        if reconstruction.axial_correction:
+            correction = resolve_asset_path(reconstruction.axial_correction, self.root)
+            if not correction.is_file():
+                raise FileNotFoundError(f"Missing axial correction checkpoint: {correction}")
+            command.extend(["--axial-correction", str(correction)])
+        if reconstruction.focus_comparison:
+            comparison = resolve_asset_path(reconstruction.focus_comparison, self.root)
+            if not comparison.is_file():
+                raise FileNotFoundError(f"Missing focus comparison checkpoint: {comparison}")
+            command.extend(["--focus-comparison", str(comparison)])
+        if reconstruction.rim_correction:
+            rim_model = resolve_asset_path(reconstruction.rim_correction, self.root)
+            if not rim_model.is_file():
+                raise FileNotFoundError(f"Missing rim correction checkpoint: {rim_model}")
+            command.extend(["--rim-correction", str(rim_model)])
+        if reconstruction.frame_correction:
+            frame_model = resolve_asset_path(reconstruction.frame_correction, self.root)
+            if not frame_model.is_file():
+                raise FileNotFoundError(f"Missing frame correction checkpoint: {frame_model}")
+            command.extend(["--frame-correction", str(frame_model)])
+        if reconstruction.diameter_calibration:
+            calibration = resolve_asset_path(reconstruction.diameter_calibration, self.root)
+            command.extend(["--diameter-calibration", str(calibration)])
         command.append("--depth-router" if fallbacks.depth_router else "--no-depth-router")
         command.append("--depth-cuda-graphs" if runtime.depth_cuda_graphs else "--no-depth-cuda-graphs")
         command.append("--reuse-depth-crops" if runtime.reuse_depth_crops else "--no-reuse-depth-crops")
@@ -238,6 +305,8 @@ class HoloD3Pipeline:
         command.append(
             "--recenter-on-slice" if reconstruction.recenter_on_reconstructed_slice else "--no-recenter-on-slice"
         )
+        if runtime.particle_csv_backend != "pandas":
+            command.extend(["--particle-csv-backend", runtime.particle_csv_backend])
         if runtime.keep_intermediate_csv:
             command.append("--keep-intermediate-csv")
         if start_index is not None:
@@ -265,10 +334,15 @@ class HoloD3Pipeline:
         output_stream: IO[str] | None = None,
         extra_args: Sequence[str] = (),
     ) -> PipelineResult:
+        pipeline = self
+        if self._automatic:
+            if not isinstance(acquisition, AcquisitionConfig):
+                acquisition = AcquisitionConfig.load(acquisition)
+            pipeline = HoloD3Pipeline(self.config_for(acquisition))
         if check_artifacts:
-            self.verify_configured_artifacts(check_hash=True)
-        self.validate_backend()
-        command = self.build_command(
+            pipeline.verify_configured_artifacts(check_hash=True)
+        pipeline.validate_backend()
+        command = pipeline.build_command(
             acquisition=acquisition,
             run_dir=run_dir,
             limit=limit,

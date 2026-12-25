@@ -76,7 +76,8 @@ def main() -> None:
     output["x_um"] = output["seg_xc"].astype(float) * args.pixel_pitch_um
     output["y_um"] = output["seg_yc"].astype(float) * args.pixel_pitch_um
     if "slice" in output.columns:
-        output["z_um"] = (output["slice"].astype(float) - 1.0) * args.slice_spacing_um
+        position = output.get("slice_refined", output["slice"])
+        output["z_um"] = (position.astype(float) - 1.0) * args.slice_spacing_um
         output["depth_um"] = args.reconstruction_start_um + output["z_um"]
 
     args.output.parent.mkdir(parents=True, exist_ok=True)

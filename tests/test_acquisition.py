@@ -68,6 +68,45 @@ def test_dual_acquisition_resolves_relative_paths_and_natural_order(tmp_path: Pa
     assert config.to_dict()["optics"]["slice_spacing_um"] == 25.0
 
 
+def test_frame_discovery_keeps_full_stems_and_checks_each_call(tmp_path: Path) -> None:
+    config = AcquisitionConfig.load(materialize(tmp_path, dual_mapping(), stems=("p.10", "p.2", "p", "p-1")))
+    folder = tmp_path / "holograms/primary"
+    (folder / "p.2.png").rename(folder / "p.2.PNG")
+    (folder / "not-an-image.jpg").mkdir()
+    (folder / ".png").touch()
+    (folder / "extra.csv").touch()
+    records = config.frame_records()
+    assert [record.stem for record in records] == ["p", "p-1", "p.2", "p.10"]
+    assert records[2].primary.name == "p.2.PNG"
+    write_image(folder / "p.10.TIFF")
+    with pytest.raises(ValueError, match="duplicate image stem"):
+        config.selected_records(limit=1)
+
+
+def test_frame_discovery_follows_file_links_and_ignores_broken_links(tmp_path: Path) -> None:
+    config = AcquisitionConfig.load(materialize(tmp_path, dual_mapping(), stems=("1",)))
+    directory = tmp_path / "holograms/primary"
+    target = tmp_path / "original.png"
+    name = directory / "1.png"
+    name.rename(target)
+    try:
+        name.symlink_to(target)
+        (directory / "broken.png").symlink_to(tmp_path / "missing")
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable: {exc}")
+    assert config.frame_records()[0].primary == name
+
+
+def test_equal_natural_keys_use_primary_filename_order(tmp_path: Path) -> None:
+    config = AcquisitionConfig.load(materialize(tmp_path, dual_mapping(), stems=("01", "1", "3")))
+    primary = tmp_path / "holograms/primary"
+    (primary / "1.png").rename(primary / "1.bmp")
+    (tmp_path / "minip" / "01.jpg").rename(tmp_path / "minip" / "01.bmp")
+    records = config.frame_records()
+    assert [r.stem for r in records] == ["1", "01", "3"]
+    assert records[0].minip is not None and records[0].minip.name == "1.jpg"
+
+
 def test_frame_stem_mismatch_is_rejected(tmp_path: Path) -> None:
     path = materialize(tmp_path, dual_mapping(), stems=("1", "2"))
     (tmp_path / "holograms/secondary/2.tif").unlink()
@@ -94,6 +133,8 @@ def test_single_gabor_requires_only_one_hologram_directory(tmp_path: Path) -> No
     frames["minip"] = None
     optics["phase_retrieval_distance_um"] = None
     config = AcquisitionConfig.load(materialize(tmp_path, mapping, stems=("1",)))
+    assert config.reconstruction.phase_retrieval_iterations == 2
+    assert config.effective_phase_retrieval_iterations == 0
     record = config.frame_records()[0]
     assert record.secondary is None and record.minip is None
 

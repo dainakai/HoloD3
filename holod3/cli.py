@@ -13,13 +13,13 @@ from typing import Any
 import cv2
 
 from holod3 import __version__
-from holod3.acquisition import AcquisitionConfig
+from holod3.acquisition import GABOR_MODEL_WARNING, AcquisitionConfig
 from holod3.artifacts import fetch_model_artifacts, verify_production_artifacts
 from holod3.config import PipelineConfig, repository_root
 from holod3.datasets import fetch_dataset_bundles
 from holod3.detector import ParticleDetector
 from holod3.pipeline import HoloD3Pipeline
-from holod3.visualization import write_particle_animation
+from holod3.visualization import ESTIMATES, write_particle_animation
 
 
 def _load_pipeline_config(value: str) -> PipelineConfig:
@@ -27,8 +27,30 @@ def _load_pipeline_config(value: str) -> PipelineConfig:
     return PipelineConfig.load(candidate) if candidate.is_file() else PipelineConfig.preset(value)
 
 
-def _config_with_cli_overrides(args: argparse.Namespace) -> PipelineConfig:
-    config = _load_pipeline_config(args.preset)
+def _inference_options(parser: argparse.ArgumentParser) -> None:
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--preset", help="Explicit preset or inference YAML. Default: auto by acquisition.")
+    options.add_argument(
+        "--phase-overlap", action=argparse.BooleanOptionalAction, default=None,
+        help="Enable phase-overlap-i56 (also for single Gabor), or disable it. Auto enables it for phase retrieval.",
+    )
+
+
+def _config_with_cli_overrides(
+    args: argparse.Namespace, acquisition: AcquisitionConfig, *, fallback: str = "production",
+) -> PipelineConfig:
+    if args.preset not in (None, "auto"):
+        config = _load_pipeline_config(args.preset)
+    else:
+        phase_overlap = args.phase_overlap
+        if phase_overlap is None and (
+            args.depth_primary_weights or args.depth_fallback_weights or args.diameter_weights
+            or args.depth_backend == "tensorrt" or args.diameter_backend == "tensorrt"
+            or args.strict_backend or args.depth_router or args.depth_cuda_graphs
+        ):
+            # Existing callers may provide their own reconstruction models without a preset.
+            phase_overlap = False
+        config = PipelineConfig.for_acquisition(acquisition, phase_overlap=phase_overlap, fallback=fallback)
     model_changes: dict[str, Any] = {}
     for argument, field in {
         "yolo_weights": "yolo",
@@ -164,7 +186,13 @@ def command_fetch_data(args: argparse.Namespace) -> int:
 
 
 def command_config(args: argparse.Namespace) -> int:
-    print(json.dumps(_load_pipeline_config(args.preset).to_dict(), indent=2))
+    if args.acquisition and args.preset in (None, "auto"):
+        config = PipelineConfig.for_acquisition(args.acquisition, phase_overlap=args.phase_overlap)
+    elif args.preset == "auto" or args.phase_overlap is not None:
+        raise ValueError("Pass --acquisition to resolve the phase-overlap policy.")
+    else:
+        config = _load_pipeline_config(args.preset or "production")
+    print(json.dumps(config.to_dict(), indent=2))
     return 0
 
 
@@ -218,28 +246,23 @@ def command_detect(args: argparse.Namespace) -> int:
 
 
 def command_infer(args: argparse.Namespace) -> int:
-    config = _config_with_cli_overrides(args)
+    acquisition = AcquisitionConfig.load(args.acquisition)
+    config = _config_with_cli_overrides(args, acquisition)
     pipeline = HoloD3Pipeline(config)
-    command = pipeline.build_command(
-        acquisition=args.acquisition,
-        run_dir=args.run_dir,
-        limit=args.limit,
-        start_index=args.start_index,
-        end_index=args.end_index,
-        overwrite=args.overwrite,
-        stop_after_preprocessing=args.stop_after_preprocessing,
-    )
+    options: dict[str, Any] = {
+        "acquisition": acquisition,
+        "run_dir": args.run_dir,
+        "limit": args.limit,
+        "start_index": args.start_index,
+        "end_index": args.end_index,
+        "overwrite": args.overwrite,
+        "stop_after_preprocessing": args.stop_after_preprocessing,
+    }
     if args.dry_run:
-        print(shlex.join(command))
+        print(shlex.join(pipeline.build_command(**options)))
         return 0
     result = pipeline.run(
-        acquisition=args.acquisition,
-        run_dir=args.run_dir,
-        limit=args.limit,
-        start_index=args.start_index,
-        end_index=args.end_index,
-        overwrite=args.overwrite,
-        stop_after_preprocessing=args.stop_after_preprocessing,
+        **options,
         check_artifacts=not args.skip_artifact_check,
         create_visualization=not args.no_visualization,
     )
@@ -272,10 +295,7 @@ def command_validate_acquisition(args: argparse.Namespace) -> int:
         "background_removal": acquisition.to_dict()["background_removal"],
     }
     if acquisition.mode == "single_gabor":
-        payload["model_domain_warning"] = (
-            "Packaged depth and diameter checkpoints were trained on dual-camera phase-retrieval crops; "
-            "single-Gabor accuracy is not validated."
-        )
+        payload["model_domain_warning"] = GABOR_MODEL_WARNING
     print(json.dumps(payload, indent=2))
     return 0
 
@@ -286,15 +306,16 @@ def command_visualize(args: argparse.Namespace) -> int:
         args.output,
         title=args.title,
         embed_plotly=not args.cdn,
+        estimates=args.estimates,
     )
     print(json.dumps({"particles_csv": str(Path(args.particles_csv).resolve()), "visualization_html": str(output)}, indent=2))
     return 0
 
 
 def command_demo(args: argparse.Namespace) -> int:
-    config = _config_with_cli_overrides(args)
+    acquisition = AcquisitionConfig.load(repository_root() / "data" / "demo" / "experimental" / "acquisition.yaml")
+    config = _config_with_cli_overrides(args, acquisition, fallback="portable-torch")
     pipeline = HoloD3Pipeline(config)
-    acquisition = repository_root() / "data" / "demo" / "experimental" / "acquisition.yaml"
     result = pipeline.run(
         acquisition=acquisition,
         run_dir=args.run_dir,
@@ -334,10 +355,8 @@ def command_reproduce(args: argparse.Namespace) -> int:
 def command_web(args: argparse.Namespace) -> int:
     from holod3.web import create_app
 
-    config = _load_pipeline_config(args.preset)
-    if args.device is not None:
-        config = config.with_runtime(device=args.device, yolo_device=args.device)
-    app = create_app(config=config, run_root=args.run_root)
+    config = None if args.preset == "auto" else _load_pipeline_config(args.preset)
+    app = create_app(config=config, run_root=args.run_root, device=args.device)
     app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
     return 0
 
@@ -381,7 +400,8 @@ def build_parser() -> argparse.ArgumentParser:
     fetch_data.set_defaults(handler=command_fetch_data)
 
     show_config = subparsers.add_parser("config", help="Print a resolved inference preset.")
-    show_config.add_argument("--preset", default="production", help="Preset name or inference YAML path.")
+    _inference_options(show_config)
+    show_config.add_argument("--acquisition", help="Acquisition YAML to resolve the automatic inference preset.")
     show_config.set_defaults(handler=command_config)
 
     detect = subparsers.add_parser("detect", help="Run the production YOLO checkpoint directly on MinIP images.")
@@ -404,7 +424,7 @@ def build_parser() -> argparse.ArgumentParser:
     infer = subparsers.add_parser("infer", help="Run MinIP preparation, detection, depth, and diameter inference.")
     infer.add_argument("--acquisition", required=True, help="Path to acquisition.yaml.")
     infer.add_argument("--run-dir", required=True)
-    infer.add_argument("--preset", default="production", help="Preset name or inference YAML path.")
+    _inference_options(infer)
     infer.add_argument("--depth-cuda-graphs", action=argparse.BooleanOptionalAction, default=None)
     infer.add_argument("--reuse-depth-crops", action=argparse.BooleanOptionalAction, default=None)
     infer.add_argument("--depth-input-reuse", action=argparse.BooleanOptionalAction, default=None)
@@ -433,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     demo = subparsers.add_parser("demo", help="Run the included experimental acquisition and create CSV + 3D HTML.")
     demo.add_argument("--run-dir", default="runs/demo")
-    demo.add_argument("--preset", default="portable-torch", help="Preset name or inference YAML path.")
+    _inference_options(demo)
     demo.add_argument("--depth-cuda-graphs", action=argparse.BooleanOptionalAction, default=None)
     demo.add_argument("--reuse-depth-crops", action=argparse.BooleanOptionalAction, default=None)
     demo.add_argument("--depth-input-reuse", action=argparse.BooleanOptionalAction, default=None)
@@ -459,6 +479,10 @@ def build_parser() -> argparse.ArgumentParser:
     visualize.add_argument("particles_csv")
     visualize.add_argument("--output", default="particles_3d.html")
     visualize.add_argument("--title", default="HoloD3 particle measurements")
+    visualize.add_argument(
+        "--estimates", choices=ESTIMATES, default="auto",
+        help="Draw depth and diameter together. Auto uses a unique correction, otherwise base values.",
+    )
     visualize.add_argument("--cdn", action="store_true", help="Use Plotly from a CDN instead of embedding it.")
     visualize.set_defaults(handler=command_visualize)
 
@@ -492,7 +516,7 @@ def build_parser() -> argparse.ArgumentParser:
     reproduce.set_defaults(handler=command_reproduce)
 
     web = subparsers.add_parser("web", help="Start the local HoloD3 Web UI.")
-    web.add_argument("--preset", default="portable-torch")
+    web.add_argument("--preset", default="auto", help="Default: auto by acquisition. Set a preset to pin it.")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=7860)
     web.add_argument("--device", default=None)

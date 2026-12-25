@@ -75,9 +75,39 @@ def test_index_explains_local_security_and_model_fields(tmp_path: Path, monkeypa
     assert "trusted-local UI has no authentication" in html
     assert "Acquisition YAML" in html
     assert 'name="yolo_weights"' in html
+    assert 'name="phase_overlap"' not in html
     assert str(repository_root()) not in html
     assert 'value="data/demo/experimental/acquisition.yaml"' in html
     assert "Open animated 3D scatter" in (Path(app.static_folder) / "app.js").read_text(encoding="utf-8")
+
+
+def test_web_selects_phase_overlap_per_job(tmp_path, monkeypatch):
+    monkeypatch.setattr("holod3.web.HoloD3Pipeline", FakePipeline)
+    app = create_app(detector=FakeDetector(), run_root=tmp_path, device="cpu")
+    client = app.test_client()
+    html = client.get("/").get_data(as_text=True)
+    assert 'name="phase_overlap"' in html
+    assert 'name="depth_primary_weights" value=""' in html
+    assert client.get("/api/health").get_json()["preset"] == "auto"
+    single = "data/demo/experimental/acquisition-gabor.yaml"
+    dual = "data/demo/experimental/acquisition.yaml"
+    for acquisition, option, expected in [
+        (single, "auto", "portable-torch"), (single, "on", "phase-overlap-i56"),
+        (dual, "off", "portable-torch"),
+    ]:
+        response = client.post("/api/pipeline", data={
+            "acquisition": acquisition, "phase_overlap": option, "depth_router": "true",
+            "yolo_weights": "models/production/detector.pt", "depth_primary_weights": "",
+        })
+        assert response.status_code == 202
+        state = wait_for_job(client, response.get_json()["job_id"])
+        assert state["status"] == "complete"
+        assert state["result"]["preset"] == expected
+        assert bool(state["result"]["model_domain_warning"]) == (acquisition == single)
+        config = FakePipeline.configs[-1]
+        assert config.runtime.device == config.runtime.yolo_device == "cpu"
+        assert config.fallbacks.depth_router == (expected == "portable-torch")
+    assert client.post("/api/pipeline", json={"acquisition": single, "phase_overlap": "bad"}).status_code == 400
 
 
 def test_detector_upload_returns_annotation() -> None:

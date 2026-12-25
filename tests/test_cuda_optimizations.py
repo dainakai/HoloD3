@@ -53,6 +53,7 @@ def test_cpu_minip_preserves_reference(step: int) -> None:
     wave, setup = synthetic_setup("cpu")
     actual = minimum_intensity_projection(wave, setup, slice_step=step)
     assert torch.equal(actual, legacy_minip(wave, setup, step))
+    assert torch.equal(actual, minimum_intensity_projection(wave, setup, slice_step=step, fuse_normalization=True))
     with pytest.raises(RuntimeError, match="CUDA MinIP requires"):
         minimum_intensity_projection(wave, setup, backend="cuda")
     with pytest.raises(ValueError, match="backend"):
@@ -70,13 +71,15 @@ def test_cpu_graph_scorer_preserves_gradients_and_disabled_execution() -> None:
 
 @requires_cuda
 @pytest.mark.parametrize("step", [1, 2, 3, 30])
-@pytest.mark.parametrize("image,padding,slices", [(9, 12, 17), (16, 16, 1), (31, 48, 9)])
+@pytest.mark.parametrize("image,padding,slices", [(9, 12, 17), (16, 16, 1), (31, 48, 9), (17, 25, 13)])
 def test_cuda_minip_matches_legacy_for_padding_and_strides(step: int, image: int, padding: int, slices: int) -> None:
     wave, setup = synthetic_setup("cuda:0", image, padding, slices)
     with torch.inference_mode():
         expected = legacy_minip(wave, setup, step)
         actual = minimum_intensity_projection(wave, setup, slice_step=step, backend="cuda")
+        fused = minimum_intensity_projection(wave, setup, slice_step=step, backend="cuda", fuse_normalization=True)
     assert torch.equal(actual, expected)
+    assert torch.equal(fused, expected)
 
 
 @requires_cuda
@@ -101,6 +104,11 @@ def test_cuda_minip_preserves_clipping_nan_subnormals_and_current_stream() -> No
             updater.update(field, actual, 1)
             field.mul_(0.5)
         torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
+        scaled = field * (1.0 / field.numel())
+        intensity = (scaled.real.square() + scaled.imag.square()).clamp_(0, 1)
+        actual.fill_(1.0)
+        updater.update(field, actual, 1, normalize_ifft=True)
+        torch.testing.assert_close(actual, intensity[1:5, 1:5], rtol=0, atol=0, equal_nan=True)
         with pytest.raises(ValueError, match="contiguous"):
             updater.update(field.T, actual, 1)
 
@@ -110,18 +118,20 @@ def test_cuda_minip_auto_falls_back_without_kernel(monkeypatch: pytest.MonkeyPat
     wave, setup = synthetic_setup("cuda:0")
     monkeypatch.setattr("holod3.reconstruction._cuda_minip_updater", lambda _: None)
     assert torch.equal(minimum_intensity_projection(wave, setup), legacy_minip(wave, setup, 1))
+    assert torch.equal(minimum_intensity_projection(wave, setup, fuse_normalization=True), legacy_minip(wave, setup, 1))
     with pytest.raises(RuntimeError, match="CUDA MinIP requires"):
         minimum_intensity_projection(wave, setup, backend="cuda")
 
 
 @requires_cuda
-def test_cuda_minip_preserves_autograd_and_complex128_reference() -> None:
+@pytest.mark.parametrize("fuse", [False, True])
+def test_cuda_minip_preserves_autograd_and_complex128_reference(fuse: bool) -> None:
     wave, setup = synthetic_setup("cuda:0")
     wave = wave.to(torch.complex128)
-    assert torch.equal(minimum_intensity_projection(wave, setup), legacy_minip(wave, setup, 1))
+    assert torch.equal(minimum_intensity_projection(wave, setup, fuse_normalization=fuse), legacy_minip(wave, setup, 1))
     wave = wave.to(torch.complex64)
     setup.initial_transfer.requires_grad_(True)
-    actual = minimum_intensity_projection(wave, setup)
+    actual = minimum_intensity_projection(wave, setup, fuse_normalization=fuse)
     expected = legacy_minip(wave, setup, 1)
     assert torch.equal(actual, expected)
     left = torch.autograd.grad(actual.sum(), setup.initial_transfer, retain_graph=True)[0]
@@ -186,6 +196,10 @@ def test_all_demo_minips_match_legacy_on_both_modes() -> None:
                     expected = legacy_minip(wave, setup, step)
                     actual = minimum_intensity_projection(wave, setup, slice_step=step, backend="cuda")
                     assert torch.equal(expected, actual), (mode, record.stem, step)
+                    fused = minimum_intensity_projection(
+                        wave, setup, slice_step=step, backend="cuda", fuse_normalization=True,
+                    )
+                    assert torch.equal(expected, fused), (mode, record.stem, step)
 
 
 @pytest.mark.integration
@@ -206,3 +220,60 @@ def test_graph_packaged_depth_models_match_on_changing_inputs(checkpoint: str) -
             diam = (25 + torch.rand(257, generator=generator) * 475).cuda()
             assert torch.equal(scorer(crops, diam), score(crops, diam))
     assert scorer.captures == 1 and scorer.replays == 3
+
+
+@requires_cuda
+@pytest.mark.parametrize("step", [1, 2, 5, 17])
+@torch.inference_mode()
+def test_cuda_minip_even_quadrant_preserves_every_plane(step: int) -> None:
+    from src.common.cuda_minip_kernels import CudaMinIPUpdater
+
+    device = torch.device("cuda", torch.cuda.device_count() - 1)
+    updater = CudaMinIPUpdater.build(device.index)
+    stream = torch.cuda.Stream(device=device)
+    stream.wait_stream(torch.cuda.current_stream(device))
+    with torch.cuda.stream(stream):
+        wave, setup = synthetic_setup(str(device), 73, 120, 29)
+        axis = torch.arange(120, device=device)
+        mirror = torch.minimum(axis, 120 - axis)
+        transfer = setup.slice_transfer[mirror[:, None], mirror]
+        setup = replace(setup, slice_transfer=transfer)
+        freq = torch.fft.fft2(mean_pad_wavefront(wave, 120)) * setup.initial_transfer
+        before = freq.clone()
+        advance = transfer**step
+        quadrant = updater.prepare_even_transfer(freq, advance)
+        assert torch.equal(before, freq)
+        if quadrant is not None:
+            assert quadrant.shape == (61, 61)
+            projection = torch.ones(73, 73, device=device)
+            for _ in range(7):
+                field = torch.fft.ifft2(freq, norm="forward")
+                updater.update(field, projection, 23, normalize_ifft=True, advance=(freq, quadrant))
+                before.mul_(advance)
+                assert torch.equal(before.view(torch.int32), freq.view(torch.int32))
+        actual = minimum_intensity_projection(wave, setup, backend="cuda", slice_step=step, fuse_normalization=True)
+        assert torch.equal(actual, legacy_minip(wave, setup, step))
+    stream.synchronize()
+
+
+@requires_cuda
+@torch.inference_mode()
+def test_cuda_minip_quadrant_rejects_asymmetry_bad_preflight_and_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.common.cuda_minip_kernels import CudaMinIPUpdater
+
+    device = torch.device("cuda", torch.cuda.device_count() - 1)
+    updater = CudaMinIPUpdater.build(device.index)
+    freq = torch.randn(64, 64, device=device, dtype=torch.complex64)
+    transfer = torch.ones_like(freq)
+    for y, x in ((0, -1), (-1, 0), (32, 63), (-1, -1)):
+        broken = transfer.clone()
+        broken.imag[y, x] = -0.0
+        assert updater.prepare_even_transfer(freq, broken) is None
+    assert updater.prepare_even_transfer(freq[:63, :63].contiguous(), transfer[:63, :63].contiguous()) is None
+    proj = torch.ones(32, 32, device=device)
+    with pytest.raises(ValueError, match="quadrant"):
+        updater.update(freq, proj, 0, normalize_ifft=True, advance=(freq.clone(), transfer))
+    with pytest.raises(ValueError, match="separate"):
+        updater.update(freq, proj, 0, normalize_ifft=True, advance=(freq, transfer[:33, :33].contiguous()))
+    monkeypatch.setattr(updater, "update", lambda *args, **kw: kw["advance"][0].zero_())
+    assert updater.prepare_even_transfer(freq, transfer) is None

@@ -81,6 +81,8 @@ article img[src$=".svg"] { width:100% }
 article .specimen { display:grid; grid-template-columns:1fr 1fr .98fr; gap:14px 20px; margin:30px 0 0; border-block:1px solid #a7adb4; padding:14px 0; font-variant-numeric:tabular-nums }
 .specimen h3 { display:flex; align-items:center; margin:0 0 11px; font:620 16px/24px var(--sans); gap:6px; white-space:nowrap }
 .specimen h3 i { color:var(--blue); font:650 19px/20px var(--serif); margin-right:4px }
+.specimen .image-panel { display:flex; flex-direction:column; min-width:0 }
+.specimen .image-panel h3 { white-space:normal; line-height:1.25; min-height:24px; flex:1 }
 .specimen .micrograph { width:100%; background:#757575; display:block; cursor:crosshair; aspect-ratio:1 }
 .specimen .measurement { align-self:stretch; display:flex; flex-direction:column }
 .specimen .cycle { margin-left:auto; display:flex; gap:4px }
@@ -149,6 +151,10 @@ article .specimen { display:grid; grid-template-columns:1fr 1fr .98fr; gap:14px 
   .wordmark img { width:22px; height:22px }
   .specimen h3 { font-size:13px; gap:3px }
   .specimen h3 i { font-size:15px }
+}
+@media(max-width:350px) {
+  .mast-inner,.mast nav { gap:8px }
+  .wordmark img { display:none }
 }
 @media print {
   .mast,.chapters,.toc,.manual footer,.cycle,article pre button { display:none }

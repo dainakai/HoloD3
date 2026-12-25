@@ -15,7 +15,7 @@ flowchart TD
     A --> H{MinIP supplied?}
     H -->|yes| I[ordered MinIP transforms]
     H -->|no| G
-    G --> J[minimum-intensity projection]
+    G --> J[minimum intensity projection]
     I --> K[model-ready MinIP]
     J --> K
     K --> L[YOLO26-L, HoloD3 Center or RF-DETR Large]

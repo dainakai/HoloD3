@@ -15,7 +15,7 @@ export function specimen(script) {
     return distance(item) < distance(nearest) ? item : nearest;
   });
   function panel(letter, title, src) {
-    return `<div><h3><i>${letter}</i>${title}</h3>
+    return `<div class="image-panel"><h3><i>${letter}</i>${title}</h3>
       <svg class="micrograph" viewBox="${x} ${y} ${size} ${size}" role="img" aria-label="${title}, central 3.2 mm field detail">
         <image href="${src}" width="1024" height="1024"/>
         <path d="M${x+14} ${y+size-16}h50" stroke="black" stroke-width="7"/>
@@ -28,7 +28,7 @@ export function specimen(script) {
   }
   return `<figure class="specimen" data-targets='${JSON.stringify(targets)}'>
     ${panel("a", "Hologram", "benchmarks/particles/reference.png")}
-    ${panel("b", "Minimum projection", "reference-minip.png")}
+    ${panel("b", "Minimum intensity projection", "reference-minip.png")}
     <div class="measurement"><h3><i>c</i>Particle <span id="particle-id">${active.id}</span>
       <span class="cycle"><button aria-label="Previous particle" data-step="-1">←</button><button aria-label="Next particle" data-step="1">→</button></span></h3>
       <table aria-live="polite"><thead><tr><th>Quantity</th><th>Estimate</th><th>Truth</th></tr></thead><tbody>

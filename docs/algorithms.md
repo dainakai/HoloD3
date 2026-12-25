@@ -19,7 +19,7 @@ The [wavefront code](../holod3/reconstruction.py) uses the frequency spacing of 
 - **Single Gabor.** Start with $U=\sqrt{\max(I_1,0)}$ and zero phase. Both the true image and its conjugate can contribute structure to a focus curve.
 - **Dual phase retrieval.** Register the second view, propagate to its plane, replace the computed magnitude with $\sqrt{I_2}$ while retaining phase, propagate back and impose $\sqrt{I_1}$. Repeat for the configured number of iterations. This requires a second measurement and the plane separation. A misregistration can create false edges.
 
-Pad the wave with its mean before the axial scan. Slice $k$ is one-based and has absolute depth $z_k=z_0+(k-1)\Delta z$. Crop the reconstructed field back to the image and form a minimum-intensity projection over the requested subset $S$,
+Pad the wave with its mean before the axial scan. Slice $k$ is one-based and has absolute depth $z_k=z_0+(k-1)\Delta z$. Crop the reconstructed field back to the image and form a minimum intensity projection over the requested subset $S$,
 
 $$
 M(x,y)=\min_{k\in S}|P_{-z_k}(U)(x,y)|^2.

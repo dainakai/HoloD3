@@ -68,7 +68,7 @@ transforms:
 | `frames.secondary_holograms` | Synchronized second-plane images; required only for dual-camera phase retrieval. |
 | `frames.minip` | Optional precomputed detector projections. When omitted, HoloD3 reconstructs them from the raw holograms. |
 | `wavelength_um` | Illumination wavelength in micrometres. |
-| `pixel_pitch_um` | Effective object/sensor-plane pixel pitch represented by one input pixel, in micrometres. This value scales output `x_um` and `y_um`. |
+| `pixel_pitch_um` | Effective object/sensor-plane pixel pitch represented by one input pixel, in micrometres. It sets the physical scale for `x_um`, `y_um` and diameter. For a magnified image use the effective object-plane pitch after any binning. |
 | `image_size_px` | Expected square image side after transforms. |
 | `reconstruction_start_um` | Physical depth of slice 1. |
 | `slice_spacing_um` | Distance between adjacent reconstructed slices. |

@@ -1,6 +1,6 @@
 # Repository layout
 
-The Git checkout stays small: public code, configuration contracts, manifests, tests, documentation, and a six-frame experimental demo are tracked. Production checkpoints and full training/evaluation bundles are installed on demand from private Hugging Face repositories and remain ignored Git objects.
+The Git checkout stays small: public code, configuration contracts, manifests, tests, documentation, the synthetic particle benchmark, and a six-frame experimental demo are tracked. Production checkpoints and full training/evaluation bundles are installed on demand from private Hugging Face repositories and remain ignored Git objects.
 
 ```text
 HoloD3/
@@ -53,6 +53,7 @@ HoloD3/
 │   ├── select_checkpoint.py
 │   └── verify_assets.py      # Full model/data/crop/holdout integrity check
 ├── benchmarks/particles/     # Synthetic acquisition generator, release runners and scoring
+├── website/                  # Static documentation builder and figure assets for Pages
 ├── examples/                 # Minimal detector, pipeline, and custom-transform code
 ├── tests/                    # Fast unit/contract tests plus marked CUDA integration tests
 ├── docs/                     # Acquisition, inference, Web, training, validation, model docs

@@ -4,7 +4,7 @@
 
 The packaged checkpoints perform per-frame particle detection, axial focus selection, and diameter estimation for the validated HoloD3 dual-camera phase-retrieval domain. They are research artifacts for controlled holographic acquisitions, not general-purpose object or depth models.
 
-The [algorithm guide](algorithms.md) explains model inputs, selection rules and output units. The [multi-geometry benchmark](particle-benchmark.md) measures sensitivity to sampling, sensor count and detector choice. Its synthetic Gabor tests include off-grid diameter bias.
+The [algorithm guide](algorithms.md) explains model inputs, selection rules and output units. The [multi-geometry benchmark](particle-benchmark.md) measures sensitivity to sampling, sensor count and detector choice. The single-view tests compare off-grid diameter bias before and after pitch conversion.
 
 ## Artifacts
 
@@ -53,7 +53,7 @@ The optional [rim correction](radial-depth.md#optional-estimates-at-the-particle
 
 The packaged SliceDiamModel combines 7,680 focused-domain and 6,400 dense-domain reconstructed crops. It predicts log diameter and uncertainty at the depth-selected slice. The selected artifact was epoch 52. Recorded validation MAE was `1.1269 µm`, and the recorded weighted checkpoint-selection score was `1.133`.
 
-An optional safety rule replaces a severe learned underprediction with contrast-area diameter when the average detector-box side is at least `250 µm` and the learned diameter is below `0.35 × box side`.
+On main, the [acquisition pitch conversion](inference.md#diameter-units) follows model calibration. The packaged regressor assumes 10 µm/px during training. An optional safety rule replaces a severe learned underprediction with contrast-area diameter when the average detector-box side is at least `250 µm` and the learned diameter is below `0.35 × box side`.
 
 The experimental AreaDiameterNet predicts a soft area and converts it to a circular diameter. Its training target assumes circular particles sampled at 10 µm per pixel. The [training recipe and test results](refinement.md) cover its separate checkpoint, uncertainty calibration and limitations.
 

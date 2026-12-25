@@ -7,29 +7,31 @@
 <title>Particle benchmark · HoloD3</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="benchmark">
 <header><div class="wrap brand">
-  <svg viewBox="0 0 42 42" width="37" height="37" fill="none" stroke="currentColor" aria-hidden="true">
-    <circle cx="21" cy="21" r="19"/><circle cx="21" cy="21" r="14" stroke-width="1.6"/>
-    <circle cx="21" cy="21" r="9" stroke-width="2.3"/><circle cx="21" cy="21" r="4" fill="currentColor"/>
-  </svg>
-  <strong>HoloD3</strong><span class="rule"></span><span>Methods &amp; performance</span>
-  <nav><a href="#comparison">Results</a><a href="#distributions">Distributions</a><a href="#scene">Frame</a><a href="#protocol">Protocol</a></nav>
+  <a href="https://dainakai.github.io/HoloD3/"><strong>HoloD3</strong> Documentation</a>
+  <a href="https://dainakai.github.io/HoloD3/particle-benchmark/">Benchmark study</a>
+  <a href="https://github.com/dainakai/HoloD3">GitHub ↗</a>
 </div></header>
-<main class="wrap">
+<main id="main" class="wrap">
   <div class="intro"><div><h1>Particle benchmark</h1>
-    <p>Three sampling geometries · 15 test frames · 2,050 simulated particles</p></div>
-    <button id="download" class="action" title="Export every available method and gate for this geometry">Download scores ↓</button>
+    <p>2,050 simulated particles across 15 holograms. Each comparison uses the same primary images.</p></div>
+    <button id="download" class="action" title="Export every available method and gate for this geometry">Export scores ↓</button>
   </div>
-  <section aria-label="Optical configuration" class="scenes" id="cases"></section>
-  <div class="controls" id="comparison">
+  <nav class="figure-nav" aria-label="Benchmark sections"><a href="#comparison">Measurements</a><a href="#distributions">Error distributions</a><a href="#detection">Detection</a><a href="#scene">Frame inspection</a><a href="#protocol">Protocol &amp; data</a></nav>
+  <div id="comparison">
+    <div class="geometry"><div role="group" aria-label="Sampling geometry" class="scenes" id="cases"></div>
+      <output id="geometry-text"></output>
+    </div>
+  <div class="controls">
     <div><span class="tag">Input</span><div class="seg" id="views"></div></div>
     <div><span class="tag">XY gate [px]</span><div class="seg" id="gates"></div></div>
     <output id="context"></output>
   </div>
+  </div>
   <section class="paper">
     <div class="sectionhead"><div><h2>Detection and measurement</h2>
-      <p>Choose the rows to overlay in the figures. Errors use matched particles only.</p></div>
+      <p>Select rows to compare in the plots. Errors use matched particles only.</p></div>
       <div class="cluster"><button id="all">Show all</button><button id="reset">Reset</button></div>
     </div>
     <div class="scroll" tabindex="0" aria-label="Method comparison"><table id="scores"></table></div>
@@ -45,7 +47,7 @@
       <label><input type="checkbox" id="miss"> CDF over all targets</label>
       <label><input type="checkbox" id="common"> Match the same targets across methods</label>
       <label><input type="checkbox" id="tails"> Show the full range</label>
-      <label id="rescaleLabel"><input type="checkbox" id="rescale"> Pitch diagnostic</label>
+      <label id="rescaleLabel"><input type="checkbox" id="rescale"> Rescale older releases</label>
     </div>
     <div class="plots">
       <figure><figcaption id="cdfTitle"></figcaption><div class="chart" id="cdf"></div></figure>
@@ -61,7 +63,7 @@
     <p id="rangeNote" class="note"></p>
     <button id="pairs">Download particle matches ↓</button>
   </section>
-  <section class="paper">
+  <section class="paper" id="detection">
     <div class="sectionhead"><div><h2>Detection across frames</h2><p id="gatenote"></p></div>
       <div class="seg" id="detectionView"></div>
     </div>
@@ -90,7 +92,12 @@
     </div>
   </section>
   <section class="paper" id="protocol">
-    <h2>Reading the comparison</h2>
+    <h2>Protocol &amp; data</h2>
+    <p class="resources"><a href="https://dainakai.github.io/HoloD3/particle-benchmark/">Read the study</a>
+      <a href="https://dainakai.github.io/HoloD3/benchmarks/particles/HoloD3-synthetic-v1.zip">Images &amp; ground truth (13.1 MiB)</a>
+      <a href="https://dainakai.github.io/HoloD3/benchmarks/particles/metrics.csv">All scores (CSV)</a>
+      <a href="https://dainakai.github.io/HoloD3/benchmarks/particles/oracle.csv">RIHVR tuning (CSV)</a>
+      <a href="https://dainakai.github.io/HoloD3/benchmarks/particles/protocol.json">Run record (JSON)</a></p>
     <div class="protocol">
       <div><h3>Images &amp; matching</h3><p id="conditions"></p>
         <p>Maximum-cardinality matching minimizes total lateral distance within the gate. Depth and size never decide a match. Precision counts correct predictions among all predictions. Recall counts detected particles among all targets.</p></div>
@@ -102,7 +109,7 @@
   </section>
 </main>
 <footer class="wrap">HoloD3 · Synthetic particle benchmark <a href="https://github.com/dainakai/HoloD3" target="_blank" rel="noopener">Source on GitHub ↗</a></footer>
-<noscript>Enable JavaScript to explore this local benchmark.</noscript>
+<noscript>Enable JavaScript to explore this benchmark.</noscript>
 <script src="measurements.js"></script>
 <script src="app.js"></script>
 </body>

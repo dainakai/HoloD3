@@ -1,5 +1,7 @@
 # HoloD3
 
+[Documentation](https://dainakai.github.io/HoloD3/) · [Interactive benchmark](https://dainakai.github.io/HoloD3/benchmarks/particles/) · [Synthetic data](https://dainakai.github.io/HoloD3/benchmarks/particles/HoloD3-synthetic-v1.zip)
+
 [![DOI](https://zenodo.org/badge/1339464549.svg)](https://doi.org/10.5281/zenodo.22125418)
 
 HoloD3 detects particles in hologram minimum-intensity projections (MinIP), estimates each particle's depth, and estimates its diameter. It supports:
@@ -15,7 +17,9 @@ HoloD3 detects particles in hologram minimum-intensity projections (MinIP), esti
 
 Particle measurements are independent per frame. Optional background removal uses neighbouring frames to estimate illumination. HoloD3 does not perform temporal tracking.
 
-Read [how the models turn holograms into measurements](docs/algorithms.md) and the [multi-geometry benchmark](docs/particle-benchmark.md). The benchmark compares three HoloD3 releases with the public RIHVR implementation on the same primary images. Open [the interactive report](docs/benchmarks/particles/index.html) from a local checkout to change the XY gate, compare error distributions and inspect individual particles.
+Read [how the models turn holograms into measurements](docs/algorithms.md) and the [multi-geometry benchmark](docs/particle-benchmark.md). The benchmark compares three HoloD3 releases, the pitch correction on main and the public RIHVR implementation on the same primary images. Open [the interactive report](https://dainakai.github.io/HoloD3/benchmarks/particles/) to change the XY gate, compare error distributions and inspect individual particles.
+
+**Diameter units on main.** Inference now converts the learned diameter and uncertainty to the acquisition pitch before the fallback rule. Remove any manual pitch factor from downstream code. The packaged regressor uses 10 µm/px as its training pitch. See [the measurements at three pitches](docs/particle-benchmark.md#sampling-and-diameter).
 
 ## What's new in 0.3.0
 

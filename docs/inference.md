@@ -12,7 +12,7 @@ HoloD3 processes each selected frame independently.
 4. Reconstruct the configured depth planes.
 5. Score every selected plane with the primary depth model.
 6. Optionally route small particles through the fallback depth model.
-7. Evaluate the diameter model at the selected plane.
+7. Evaluate the diameter model at the selected plane and convert the learned size to the acquisition pitch.
 8. Optionally apply the large-particle diameter safety rule.
 
 The pipeline writes `particles_3d.csv`, provenance, timing and an animated HTML view. No step links a particle across frames.
@@ -267,7 +267,9 @@ The main stable columns are:
 | `z_um` | Axial offset from slice 1 in micrometres, using the continuous position when available. |
 | `depth_um` | Absolute configured reconstruction depth: `reconstruction_start_um + z_um`. |
 | `diameter_um` | Contrast-area or detector-box conditioning diameter. |
-| `slice_diam_pred_um` | Learned diameter estimate at the selected slice. |
+| `slice_diam_pred_um` | Learned diameter at the selected slice in acquisition µm. |
+| `slice_diam_sigma_um` | Model uncertainty in the same physical units as the learned diameter. |
+| `slice_diam_pred_log`, `slice_diam_sigma_log` | Natural log of the diameter in µm and the corresponding log-space uncertainty. |
 | `final_diameter_um` | Final estimate after the optional safety rule. |
 | `diameter_method` | How the conditioning diameter was measured. |
 | `depth_router_source` | Primary or fallback depth model choice. |
@@ -275,6 +277,14 @@ The main stable columns are:
 | `*_checkpoint_id` | Portable semantic checkpoint identifier; external paths are reduced to a filename label. |
 | `*_checkpoint_sha256` | SHA-256 of the exact detector/depth/diameter file used. |
 | `*_checkpoint_bytes` | Exact checkpoint byte size. |
+
+### Diameter units
+
+For the intensity regressor, let `r = pixel_pitch_um / training_pixel_pitch_um`. Inference multiplies the calibrated diameter and its uncertainty by `r`, adds `ln(r)` to the predicted log diameter and preserves the log uncertainty. The large-particle rule then compares the converted diameter with the physical box size. The initial contrast measurement already uses the acquisition pitch. The area and phase heads stay on their required 10 µm/px grid.
+
+At 5 µm/px, a prediction of 80 µm with uncertainty 4 µm on the packaged model's 10 µm/px grid yields 40 µm and 2 µm. Use the CSV values directly. The fused metrics file records `diameter_training_pixel_pitch_um` and `diameter_pitch_scale`. Older checkpoints without pitch metadata assume 10 µm/px. See [training a custom regressor](training.md#diameter-model).
+
+Versions through v0.3.0 wrote the training-grid estimate. Re-run inference for other pitches because a corrected measurement can also change the fallback decision. [Compare the measured results](particle-benchmark.md#sampling-and-diameter).
 
 The [optional frame correction](radial-depth.md#optional-estimates-using-all-detections-in-a-frame) appends `frame_z_um`, `frame_depth_um` and `frame_diameter_um`. Use these three estimates together when comparing the correction against the original columns. Evaluation uses the original values by default.
 

@@ -39,3 +39,7 @@ tmp/
 # Local phase-overlap trees and confidence models are checkpoints too.
 models/experimental/
 models/v*-SHA256SUMS
+
+# Static documentation build
+website/node_modules/
+website/dist/

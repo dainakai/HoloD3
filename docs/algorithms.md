@@ -51,7 +51,7 @@ The `portable-torch` preset uses PyTorch, and `production` runs the same model f
 2. If the initial size required a fallback and is at most 75 µm, the enabled depth router uses a separate small-particle scorer. The CSV records the route. On the full reference grid this search evaluates 1,024 planes per detection.
 3. At the selected focus, [SliceDiamModel](../src/diam/model.py) uses a convolutional stem, seven residual blocks ending at 192 channels, global means and a two-head regressor for log diameter and its uncertainty. A large-box safeguard replaces a learned diameter below 35% of the mean box side when that side is at least 250 µm. Inspect `final_diameter_source` before interpreting the result.
 
-These weights learned a physical diameter on a 10 µm/px grid. Changing the acquisition pitch updates propagation, coordinate conversion and the initial contrast measurement. The regression head still maps a crop to the scale learned during training. The [pitch experiment](particle-benchmark.md#sampling-and-diameter) quantifies the resulting bias.
+The regressor learns diameter in µm at the training pitch $p_t$ (10 µm/px for the packaged weights). At acquisition pitch $p$, the same pixel width represents a diameter $d=(p/p_t)d_t$. After any four-view calibration, HoloD3 applies this factor to the learned diameter and its uncertainty, **before** testing the large-box safeguard. The contrast measurement already has physical units. The [pitch experiment](particle-benchmark.md#sampling-and-diameter) compares this behavior with the original release outputs. The conversion does not compensate for blur, different particle shapes or inconsistent magnification.
 
 ## Phase-overlap estimator in v0.3.0
 

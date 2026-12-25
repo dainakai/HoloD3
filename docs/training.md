@@ -104,6 +104,8 @@ Both models learn pairwise focus-nearness scores from 64×64 reconstructed crops
 
 ## Diameter model
 
+For custom intensity crops, pass `--training-pixel-pitch-um` to `src/diam/train_slice_diammodel.py` with the effective pitch **after** any resampling. This is one common pitch per fitted regressor. It defaults to 10 µm/px for the distributed crops. The checkpoint records `norm.training_pixel_pitch_um`. For an older custom checkpoint fitted on a different grid, set that field to the original training pitch before inference. [Diameter units](inference.md#diameter-units) describes how the pipeline uses it.
+
 - Data: 14,080 reconstructed crops (7,680 focused-domain and 6,400 dense-domain rows).
 - Split: 11,691 train, 1,181 validation, 1,208 test rows.
 - Epochs: 70; patience: 16; batch: 512.

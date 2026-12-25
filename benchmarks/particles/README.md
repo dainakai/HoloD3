@@ -1,6 +1,6 @@
 # Reproducing the particle benchmark
 
-Open the [interactive report](../../docs/benchmarks/particles/index.html) from a checkout. It works offline with the adjacent CSS, JavaScript and three sample PNGs. The [results and protocol](../../docs/particle-benchmark.md) explain what each row compares. No model files are needed to read these results.
+Open the [published report](https://dainakai.github.io/HoloD3/benchmarks/particles/) or the [local copy](../../docs/benchmarks/particles/index.html) from a checkout. It works offline with the adjacent CSS, JavaScript and three sample PNGs. The [results and protocol](../../docs/particle-benchmark.md) explain what each row compares. No model files are needed to read these results.
 
 ## Simulate
 
@@ -14,6 +14,8 @@ B=runs/particle-benchmark
 PY=.venv/bin/python
 "$PY" -m benchmarks.particles.generate "$B/data" --archive "$B/HoloD3-synthetic-v1.zip"
 ```
+
+To use the exact input instead, extract [the synthetic archive](../../docs/benchmarks/particles/HoloD3-synthetic-v1.zip) into `$B` in place of running the generator. Its SHA-256 is `42e11dbd57669112207f071f178324c6a7b9ef8c61b2a9a5794dd2924f266c8d`.
 
 The original simulation used an RTX 4060 Ti. Pass `--device cpu` to generate without CUDA. FFT libraries and devices can change rounding near 8-bit quantization boundaries. Compare the input digests in [protocol.json](../../docs/benchmarks/particles/protocol.json) before assuming byte-identical images. If using the original ZIP, extract it into the fresh run directory instead of generating. Both routes create the following layout.
 
@@ -31,7 +33,7 @@ The CSV key is the pair `frame,id`. The frame number is the numeric image stem. 
 
 ## Reproduce HoloD3 runs
 
-The three historical commits must be present in the local Git object database. The [model guide](../../models/README.md) describes the private production weights and the separately supplied optional detector and phase-overlap files. Use the exact [manifest](../../models/production/manifest.json) weights. If only legacy checkpoints are available, run the three matched YOLO configurations with `--methods 011 022 030`. That subset cannot regenerate the complete report.
+The three release commits and [the pitch correction](https://github.com/dainakai/HoloD3/commit/9b37f0f7f0149eedccf147c7a65d6f398a5d14a3) must be present in the local Git object database. The [model guide](../../models/README.md) describes the private production weights and the separately supplied optional detector and phase-overlap files. Use the exact [manifest](../../models/production/manifest.json) weights. If only legacy checkpoints are available, run the four matched YOLO configurations with `--methods 011 022 030 pitch-yolo`. That subset cannot regenerate the complete report.
 
 ```bash
 "$PY" -m benchmarks.particles.holod3_runs "$B"
@@ -59,7 +61,7 @@ Run calibration first. The selector sees only each case's frame 0. It saves the 
 
 Set the label to the actual test GPU. This reads every completed run and produces `$B/HoloD3-benchmark.html` with inline images, data, styles and scripts. It also writes the machine-readable metrics, settings and JavaScript payload under `$B/tables`. Omit `--web` only to refresh the checked-in report data. Check the CSV and protocol before committing. The HTML page requires no server or CDN.
 
-- `metrics.csv` contains one row per case, method and gate. `pitch_diagnostic_mae_um` is computed separately from the published model outputs.
+- `metrics.csv` contains one row per case, method and gate. `pitch_diagnostic_mae_um` applies a post-hoc factor to learned sizes from the three older releases. The `pitch-*` rows already apply pitch conversion during inference and keep their measured values in both columns.
 - `oracle.csv` contains one row per calibration setting. The selected row for each case has `selected=True`.
 - `protocol.json` contains equipment, package versions, input hashes, Git commits, binary hashes and per-run timings.
 - `measurements.js` contains truth and predictions rounded to six decimal places for display. Each prediction stores x, y, absolute depth, diameter, diagnostic diameter and its zero-based assigned truth index or −1. If the assignment differs between gates the final field is a list in gate order. The CSV summarizes unrounded data.

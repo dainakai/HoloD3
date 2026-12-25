@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from pathlib import Path
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -131,6 +133,16 @@ def test_changed_data_is_rejected(tmp_path):
         verify_data(tmp_path)
 
 
+def test_published_inputs_match_scored_files():
+    assets = Path(__file__).resolve().parents[1] / "docs/benchmarks/particles"
+    dataset = json.loads((assets / "protocol.json").read_text())["dataset"]
+    with ZipFile(assets / "HoloD3-synthetic-v1.zip") as archive:
+        assert json.loads(archive.read("data/manifest.json")) == dataset
+        assert set(archive.namelist()) == {"data/manifest.json"} | {"data/" + path for path in dataset["sha256"]}
+        for path, sha in dataset["sha256"].items():
+            assert hashlib.sha256(archive.read("data/" + path)).hexdigest() == sha
+
+
 def test_published_metrics_and_displayed_matches_agree():
     assets = Path(__file__).resolve().parents[1] / "docs/benchmarks/particles"
     js = (assets / "measurements.js").read_text()
@@ -143,6 +155,9 @@ def test_published_metrics_and_displayed_matches_agree():
         assert set(c["rows"]) == {m for m in METHODS if name in cases_for(m)} | {"rihvr"}
         for m, r in c["rows"].items():
             assert r["timing"]["seconds_per_frame"] > 0
+            if m.startswith("pitch-") or m == "rihvr":
+                # A historical what-if must never rescale a physical diameter twice.
+                assert all(row[3] == row[4] for frame in r["frames"] for row in frame)
             for i, g in enumerate(GATES):
                 deltas = []
                 for truth, rows in zip(c["truth"], r["frames"], strict=True):

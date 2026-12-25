@@ -1,4 +1,4 @@
-"""Run immutable HoloD3 releases as isolated CLI processes."""
+"""Run pinned HoloD3 revisions as isolated CLI processes."""
 
 from __future__ import annotations
 
@@ -16,20 +16,25 @@ from pathlib import Path
 from .generate import CASES, TEST_FRAMES, verify_data
 
 ROOT = Path(__file__).resolve().parents[2]
+PITCH_BUILD = "main-9b37f0f"
 COMMITS = {
+    PITCH_BUILD: "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
     "v0.1.1": "bdd7cf0d1ce57a86e7e9205b493ecd5fdc04bc50",
     "v0.2.2": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
     "v0.3.0": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
 }
 LEGACY = "portable-torch"
 PHASE = "phase-overlap-i56"
-# The first five configurations use the same single-view estimator on all grids.
+# The first eight configurations use the same single-view estimator on all grids.
 METHODS = {
     "011": ("v0.1.1", "yolo", LEGACY, "single"),
     "022": ("v0.2.2", "yolo", LEGACY, "single"),
     "030": ("v0.3.0", "yolo", LEGACY, "single"),
     "center": ("v0.3.0", "center", LEGACY, "single"),
     "rf": ("v0.3.0", "rfdetr", LEGACY, "single"),
+    "pitch-yolo": (PITCH_BUILD, "yolo", LEGACY, "single"),
+    "pitch-center": (PITCH_BUILD, "center", LEGACY, "single"),
+    "pitch-rf": (PITCH_BUILD, "rfdetr", LEGACY, "single"),
     "phase": ("v0.3.0", "yolo", PHASE, "single"),
     "center-phase": ("v0.3.0", "center", PHASE, "single"),
     "dual-022": ("v0.2.2", "yolo", LEGACY, "dual"),
@@ -82,7 +87,8 @@ def run(folder, method, case):
     )
     verify = "import holod3; print(holod3.__version__, holod3.__file__)"
     build = subprocess.check_output([sys.executable, "-c", verify], cwd=code, env=env, text=True).strip()
-    if build != f"{tag[1:]} {code}/holod3/__init__.py":
+    version = "0.3.0" if tag == PITCH_BUILD else tag[1:]
+    if build != f"{version} {code}/holod3/__init__.py":
         raise ValueError(f"Wrong release imported: {build}")
     config = folder / "data" / case / "test" / f"{view}.yaml"
     cmd = [
@@ -100,7 +106,7 @@ def run(folder, method, case):
         "--preset",
         preset,
     ]
-    if tag == "v0.3.0":
+    if tag in ("v0.3.0", PITCH_BUILD):
         cmd += ["--detector", detector]
     print("Run", case, method, tag, preset, view, flush=True)
     with (out / "cli.log").open("w") as f:

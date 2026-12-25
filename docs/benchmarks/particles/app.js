@@ -4,6 +4,9 @@ const {cases, gates} = BENCH;
 const names = {fine: "Fine", reference: "Reference", coarse: "Coarse"};
 // Display order is explicit because numeric keys do not preserve insertion order.
 const methods = {
+  "pitch-yolo": ["Main · YOLO", "#1554ac", ""],
+  "pitch-center": ["Main · Center", "#087463", ""],
+  "pitch-rf": ["Main · RF-DETR", "#893d96", ""],
   "011": ["0.1.1 · YOLO", "#75529c", "3 3"],
   "022": ["0.2.2 · YOLO", "#2156a3", "9 4"],
   "030": ["0.3.0 · YOLO", "#496879", "2 3"],
@@ -16,7 +19,7 @@ const methods = {
   "dual-phase": ["0.3.0 · YOLO + phase", "#0e86ae", "7 3"],
   "dual-center": ["0.3.0 · Center + phase", "#00725a", ""]
 };
-const order = ["011","022","030","center","rf","phase","center-phase","rihvr","dual-022","dual-phase","dual-center"];
+const order = ["pitch-yolo","pitch-center","pitch-rf","center-phase","phase","030","center","rf","022","011","rihvr","dual-022","dual-phase","dual-center"];
 const state = {scene:"reference", dual:false, gate:3, field:1, selected:new Set(), inspect:"", limit:0, focus:null};
 let data, visible, enabled, scores, unit, axisMax, histogramMax, cdfScale;
 const num = (v,d=2) => Number.isFinite(v) ? v.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d}) : "–";
@@ -52,8 +55,8 @@ function selectDefault() {
   $("sizeGroup").innerHTML='<option value="-1">All sizes</option>'+[0,1,2].map(i=>
     `<option value="${i}">${short(lo+step*i)}–${short(lo+step*(i+1))}</option>`).join("");
   visible=order.filter(m=>data.rows[m] && m.startsWith("dual-")===state.dual);
-  const primary=state.dual?"dual-center":state.scene==="reference"?"center-phase":"center";
-  state.selected=new Set(visible.filter(m=>["022", "dual-022", "rihvr", primary].includes(m)));
+  const primary=state.dual?"dual-center":state.scene==="reference"?"center-phase":"pitch-center";
+  state.selected=new Set(visible.filter(m=>[state.scene==="reference"?"022":"center", "dual-022", "rihvr", primary].includes(m)));
   if (!state.selected.size) state.selected.add(visible[0]);
   state.inspect=visible.includes(primary)?primary:visible[0];
   state.focus=null;
@@ -62,10 +65,7 @@ function selectDefault() {
 function controls() {
   for (const id of ["cases","views","gates","fields"]) $(id).replaceChildren();
   for (const [key,c] of Object.entries(cases)) {
-    const range=`${c.start/1000}–${(c.start+c.step*(c.planes-1))/1000}`;
-    choice("cases",`<small>${names[key]}</small><b>${c.pitch} <span class="unit">µm/px</span></b>
-      <span>z &nbsp;${range} mm</span><span>Ø &nbsp;${c.diameter.join("–")} µm</span>
-      <span class="count">${c.planes.toLocaleString("en-US")} planes · ${c.count} particles/frame</span>`,state.scene===key,()=>{
+    choice("cases",`<b>${names[key]}</b> <span>${c.pitch} µm/px</span>`,state.scene===key,()=>{
         state.scene=key;
         if (key!=="reference") state.dual=false;
         selectDefault(); render();
@@ -80,6 +80,8 @@ function controls() {
   ["XY","Depth","Diameter"].forEach((s,i)=>choice("fields",s,i===state.field,()=>{
     state.field=i; controls(); distributions(true);
   }));
+  const end=(data.start+data.step*(data.planes-1))/1000;
+  $("geometry-text").textContent=`Depth ${data.start/1000}–${end} mm   ·   Diameter ${data.diameter.join("–")} µm   ·   ${num(data.planes,0)} planes   ·   ${data.count} particles/frame`;
   $("context").textContent=`${gates[state.gate]*data.pitch} µm gate · ${data.truth.length*data.count} targets`;
   $("rescaleLabel").hidden=state.field!==2 || data.pitch===10;
 }
@@ -132,10 +134,10 @@ function renderScores() {
     };
   }
   $("foot").textContent=(state.dual?"Dual results use the same targets and an additional sensor plane. ":"Single-view methods share every primary image. ")+
-    "Unmarked HoloD3 rows use the original Torch estimator. "+
+    "Rows without phase use portable-torch. "+
     (state.scene==="reference"?"Phase uses the 16-plane stride and 56-tap projection. ":"Phase overlap and dual input are only benchmarked at 10 µm/px. ")+
     (state.dual?"":"RIHVR diameter is a component-width proxy.");
-  $("sampling").textContent=data.pitch===10?"":`The original size regressor was trained at 10 µm/px. The table keeps the released outputs. Select Diameter and enable Pitch diagnostic below to multiply learned estimates by ${data.pitch/10}.`;
+  $("sampling").textContent=state.dual?"":`Main (9b37f0f) converts learned sizes by ×${data.pitch/10} before the fallback rule. Release rows retain their original values.`;
 }
 function render() {
   controls();
@@ -282,7 +284,7 @@ function distributions(reset) {
   const field=["XY","Depth","Diameter","Pitch-adjusted diameter"][key];
   const signed=isXY?"XY distance":field+" error";
   const all=$("miss").checked;
-  $("distnote").textContent=key===3?"Diagnostic only. The pitch factor applies to learned diameters. Fallbacks and RIHVR stay unchanged.":
+  $("distnote").textContent=key===3?"Plot only. Rescales historical learned sizes after fallback selection. Main, fallback values and RIHVR stay unchanged.":
     "Use the slider or move over the cumulative curve to read the fraction within an error limit.";
   if ($("sizeGroup").value!=="-1") $("distnote").textContent+=" The diameter filter applies only to these error plots, their table and match export.";
   $("cdfTitle").textContent="Cumulative absolute error";

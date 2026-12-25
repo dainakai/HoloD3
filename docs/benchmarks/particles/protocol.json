@@ -80,6 +80,7 @@
     }
   },
   "source": {
+    "main-9b37f0f": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
     "v0.1.1": "bdd7cf0d1ce57a86e7e9205b493ecd5fdc04bc50",
     "v0.2.2": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
     "v0.3.0": "742a5c9d33026f4611aa7f65562ea718ebed52b5"
@@ -111,6 +112,24 @@
     ],
     "rf": [
       "v0.3.0",
+      "rfdetr",
+      "portable-torch",
+      "single"
+    ],
+    "pitch-yolo": [
+      "main-9b37f0f",
+      "yolo",
+      "portable-torch",
+      "single"
+    ],
+    "pitch-center": [
+      "main-9b37f0f",
+      "center",
+      "portable-torch",
+      "single"
+    ],
+    "pitch-rf": [
+      "main-9b37f0f",
       "rfdetr",
       "portable-torch",
       "single"
@@ -293,6 +312,84 @@
           [
             "estimate_depth_and_slice_diameter_fused",
             4.149009278044105
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-yolo": {
+        "seconds": 19.312626148574054,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 3.862525229714811,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.39982459135353565
+          ],
+          [
+            "yolo_raw_minip_detection",
+            9.50339309219271
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.6303913528099656
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.1780246291309595
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-center": {
+        "seconds": 11.573677551932633,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 2.3147355103865266,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.3971079522743821
+          ],
+          [
+            "center_raw_minip_detection",
+            2.1762496046721935
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7440422428771853
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            3.8141034999862313
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-rf": {
+        "seconds": 17.536145717836916,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 3.5072291435673835,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.39111946150660515
+          ],
+          [
+            "rfdetr_raw_minip_detection",
+            7.36434022616595
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7365118600428104
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.393043286167085
           ]
         ],
         "projection_method": "direct",
@@ -576,6 +673,84 @@
           [
             "estimate_depth_and_slice_diameter_fused",
             8.1800532406196
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-yolo": {
+        "seconds": 26.964529015123844,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 5.392905803024769,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.6572622396051884
+          ],
+          [
+            "yolo_raw_minip_detection",
+            7.82925658300519
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.65122782997787
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            13.24309423752129
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-center": {
+        "seconds": 17.001242907717824,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 3.400248581543565,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.7031849157065153
+          ],
+          [
+            "center_raw_minip_detection",
+            2.249721810221672
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7426824271678925
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            8.746926077641547
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-rf": {
+        "seconds": 22.4885441288352,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 4.49770882576704,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.771878145635128
+          ],
+          [
+            "rfdetr_raw_minip_detection",
+            7.501648633740842
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.759584435261786
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            8.718312166631222
           ]
         ],
         "projection_method": "direct",
@@ -991,6 +1166,84 @@
           [
             "estimate_depth_and_slice_diameter_fused",
             5.915703549049795
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-yolo": {
+        "seconds": 23.90969327930361,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 4.781938655860722,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.36431464087218046
+          ],
+          [
+            "yolo_raw_minip_detection",
+            7.900594329461455
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7400927925482392
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            10.263804755173624
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-center": {
+        "seconds": 12.597503366880119,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 2.5195006733760237,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.39965124521404505
+          ],
+          [
+            "center_raw_minip_detection",
+            2.261258527636528
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.74464859534055
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.5665032640099525
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "pitch-rf": {
+        "seconds": 19.464578459970653,
+        "frames": 5,
+        "commit": "9b37f0f7f0149eedccf147c7a65d6f398a5d14a3",
+        "seconds_per_frame": 3.892915691994131,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.38866974879056215
+          ],
+          [
+            "rfdetr_raw_minip_detection",
+            7.308262374252081
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7488944455981255
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            6.3410434341058135
           ]
         ],
         "projection_method": "direct",

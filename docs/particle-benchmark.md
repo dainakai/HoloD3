@@ -2,7 +2,9 @@
 
 How often does a detector find the right particle, and how accurately does the rest of the pipeline measure it? This comparison starts from raw synthetic holograms. It measures the effect of changing the HoloD3 release, detector, focus estimator and number of input planes. The single-view comparison includes the [public RIHVR CUDA implementation](https://github.com/GRJ-Satyakama/RIHVR---Regularized-Inverse-Holographic-Volume-Reconstruction).
 
-**Explore the data.** Open the [interactive report](benchmarks/particles/index.html) from a local checkout. On GitHub the HTML link shows source. The report works offline, including gate selection, per-particle inspection and CSV export. The [complete table](benchmarks/particles/metrics.csv), [oracle search](benchmarks/particles/oracle.csv), [runtime and input record](benchmarks/particles/protocol.json) and [reproduction guide](../benchmarks/particles/README.md) accompany it. See [Algorithms and models](algorithms.md) for the optical model, network architectures and measurement columns.
+[Explore the interactive figures](benchmarks/particles/index.html) or [download the images and ground truth](benchmarks/particles/HoloD3-synthetic-v1.zip) (13.1 MiB). The [complete table](benchmarks/particles/metrics.csv), [oracle search](benchmarks/particles/oracle.csv), [runtime and input record](benchmarks/particles/protocol.json) and [reproduction guide](../benchmarks/particles/README.md) accompany the results. See [Algorithms and models](algorithms.md) for the optical model, network architectures and measurement columns.
+
+The three release labels show their original outputs. **Main** denotes [commit 9b37f0f](https://github.com/dainakai/HoloD3/commit/9b37f0f7f0149eedccf147c7a65d6f398a5d14a3), which converts learned diameters to the acquisition pitch before choosing a fallback. The [pitch comparison](#sampling-and-diameter) reports fresh runs with each detector.
 
 ## What changed on the reference grid?
 
@@ -54,6 +56,28 @@ In all three geometries the raw intensity image has 1,024 × 1,024 pixels. Each 
 | Reference | 10 | 80.2–182.5 | 100 × 1,024 | 40–200 | 140 | 700 |
 | Coarse | 15 | 130–206.5 | 300 × 256 | 120–375 | 180 | 900 |
 
+### Effect of pitch conversion
+
+The reference regressor learned physical diameters at 10 µm/px. Older releases kept this scale on other grids. For example, a particle spanning eight pixels represents 40 µm on Fine, 80 µm on Reference and 120 µm on Coarse. The [updated pipeline](inference.md#diameter-units) multiplies the learned size by 0.5, 1 or 1.5 respectively. This happens after model calibration and before testing the physical fallback threshold. No weights were refitted.
+
+We reran the full single-camera pipeline with `portable-torch` on the same inputs. Each row compares one detector at a 4 px gate. MAE and P95 summarize absolute diameter errors in µm. Time in this table is for the new run.
+
+| Grid | Detector | Matches | v0.3.0 MAE | Main MAE | Main P95 | Main s/frame |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Fine | YOLO | 450 | 43.408 | 0.862 | 1.819 | 3.863 |
+| Fine | Center | 450 | 43.427 | 0.872 | 1.808 | 2.315 |
+| Fine | RF-DETR | 450 | 43.407 | 0.862 | 1.818 | 3.507 |
+| Reference | YOLO | 690 | 1.256 | 1.256 | 3.112 | 5.393 |
+| Reference | Center | 696 | 1.266 | 1.266 | 3.304 | 3.400 |
+| Reference | RF-DETR | 699 | 1.258 | 1.258 | 3.113 | 4.498 |
+| Coarse | YOLO | 825 | 78.892 | 1.417 | 3.050 | 4.782 |
+| Coarse | Center | 900 | 80.484 | 1.398 | 3.022 | 2.520 |
+| Coarse | RF-DETR | 896 | 80.435 | 1.395 | 2.999 | 3.893 |
+
+Across these nine comparisons the TP, FP and FN counts and depth MAE rounded to 0.01 µm stayed the same at 4 px. The 10 µm/px conversion itself is an identity operation. Repeated GPU runs can still produce slightly different detector coordinates and crop measurements. Focus quality, optics and noise remain sources of error.
+
+### Original releases and RIHVR
+
 Below, the XY gate stays at 4 px, equivalent to 20, 40 and 60 µm respectively. The [full table](benchmarks/particles/metrics.csv) contains all five gates and all release combinations. All accuracy columns in this table use native HoloD3 output or the RIHVR proxy.
 
 | Grid | Method | TP / truth | F1 | Depth MAE [µm] | Depth P95 [µm] | Diameter MAE [µm] | Diameter P95 [µm] | s/frame |
@@ -71,7 +95,7 @@ Below, the XY gate stays at 4 px, equivalent to 20, 40 and 60 µm respectively. 
 | Coarse | v0.3.0 RF-DETR | 896 / 900 | 0.9972 | 126.14 | 290.67 | 80.435 | 119.420 | 3.719 |
 | Coarse | RIHVR (oracle) | 875 / 900 | 0.9793 | 7496.82 | 27633.53 | 9.800 | 25.796 | 178.491 |
 
-**A unit conversion in the acquisition file does not recalibrate a learned size model.** The reference SliceDiamModel head learned physical diameter at 10 µm/px. At 5 µm/px, v0.2.2 overestimated diameter by 43.41 µm on average. At 15 µm/px it underestimated diameter by 78.89 µm. As a separate diagnostic, multiply only the learned output by $p/(10\ \mathrm{µm/px})$ and leave physical contrast-area fallbacks unchanged. Diameter MAE then becomes 0.86 µm on Fine and 1.42 µm on Coarse for v0.2.2. These are postprocessing results on the same matches. No HoloD3 release or model was changed. Optical geometry, noise and focus quality also affect the result. Validate any calibration on independent data before applying it.
+The optional **Rescale older releases** control in the diameter plots applies the pitch ratio to historical learned outputs. It preserves the original fallback choices. Use the Main rows to see full inference with conversion before the fallback decision. RIHVR already uses physical units in the diameter proxy and receives no additional factor.
 
 ### When a good detection does not imply a good depth
 
@@ -130,7 +154,7 @@ All 15 test inversions produced this cleanup warning. Every test segmentation co
 
 ## Speed and reproducibility
 
-All test methods ran sequentially on the same NVIDIA GeForce RTX 4080 SUPER and Intel Core i7-14700K host. Simulation and oracle calibration ran separately on an RTX 4060 Ti, sometimes overlapping tests and sharing CPU and storage. All HoloD3 runs used the exact release source trees [v0.1.1](https://github.com/dainakai/HoloD3/tree/v0.1.1), [v0.2.2](https://github.com/dainakai/HoloD3/tree/v0.2.2) and [v0.3.0](https://github.com/dainakai/HoloD3/tree/v0.3.0) under one Python 3.12 environment with PyTorch 2.12.1 and CUDA 13.0.
+All test methods ran sequentially on the same NVIDIA GeForce RTX 4080 SUPER and Intel Core i7-14700K host. Simulation and oracle calibration ran separately on an RTX 4060 Ti, sometimes overlapping tests and sharing CPU and storage. The release runs used the exact source trees [v0.1.1](https://github.com/dainakai/HoloD3/tree/v0.1.1), [v0.2.2](https://github.com/dainakai/HoloD3/tree/v0.2.2) and [v0.3.0](https://github.com/dainakai/HoloD3/tree/v0.3.0) under one Python 3.12 environment with PyTorch 2.12.1 and CUDA 13.0. The nine Main batches used the same environment and test GPU in a separate session after the release comparisons.
 
 We divide elapsed time by five input frames. HoloD3 starts a fresh CLI process for each five-frame batch, including model loading, propagation, detection, crop inference and CSV output. The native RIHVR inverse and segmenter each start once per frame and exchange a sparse CSV. Its time includes intensity scaling, configuration, output checks and centroid decoding. Both paths exclude simulation, parameter search, truth matching, report construction and optional visualization. Native executable I/O and process startup make these practical batch costs. They are unsuitable for comparing isolated GPU kernels, steady-state throughput or small speed differences across releases. No repeated timing confidence intervals are implied.
 

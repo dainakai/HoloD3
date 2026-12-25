@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .generate import CASES, TEST_FRAMES, verify_data
-from .holod3_runs import COMMITS, METHODS, PHASE, ROOT, cases_for
+from .holod3_runs import COMMITS, METHODS, PHASE, PITCH_BUILD, ROOT, cases_for
 from .rihvr import RECIPES, binaries, read_blobs
 from .score import GATES, associate, errors, summarize
 
@@ -29,6 +29,11 @@ def read_holo(folder, case, method):
     if not (len(rows) == stats.n_detections.sum() and timing["commit"] == COMMITS[METHODS[method][0]]):
         raise ValueError(f"Lost detections or wrong version in {run}")
     phase = METHODS[method][2] == PHASE
+    converted = METHODS[method][0] == PITCH_BUILD
+    if converted:
+        metrics = json.loads((run / "run/fused_depth_slice_metrics.json").read_text())
+        if metrics["diameter_pitch_scale"] != CASES[case]["pitch"] / 10:
+            raise ValueError(f"Unexpected model pitch in {run}")
     z, d = ("rim_depth_um", "rim_diameter_um") if phase else ("depth_um", "final_diameter_um")
     summary = json.loads((run / "run/pipeline_summary.json").read_text())
     projection = summary["steps"][0].get("summary", {})
@@ -44,7 +49,7 @@ def read_holo(folder, case, method):
         # explicit separate diagnostic for learned diameters outside 10 um/px.
         values = sub[["xc", "yc", z, d]].to_numpy(float)
         corrected = values[:, 3].copy()
-        if not phase:
+        if not phase and not converted:
             corrected[sub.diameter_fallback_to_contrast_area.to_numpy() == 0] *= CASES[case]["pitch"] / 10
         frames.append(np.column_stack((values, corrected)))
     return frames, timing

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -9,10 +10,30 @@ import numpy as np
 import torch
 
 from src.diam.calibration import DiameterCalibration, predict_views
-from src.diam.model import AreaDiameterNet, PhaseAreaDiameterNet
+from src.diam.model import DEFAULT_TRAINING_PITCH_UM, AreaDiameterNet, PhaseAreaDiameterNet
 
 if TYPE_CHECKING:
     from src.diam.rim import RimCorrection
+
+
+def training_pitch_um(model: torch.nn.Module, norm: dict[str, float]) -> float:
+    """Resolve the pixel size represented by the model's diameter output."""
+    if isinstance(model, AreaDiameterNet):
+        return model.pitch_um  # The fixed-grid area head integrates a physical area.
+    pitch = float(norm.get("training_pixel_pitch_um", DEFAULT_TRAINING_PITCH_UM))
+    if not math.isfinite(pitch) or pitch <= 0:
+        raise ValueError("training_pixel_pitch_um must be finite and positive")
+    return pitch
+
+
+def convert_diameter_pitch(
+    estimates: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], scale: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Change the length unit after model calibration and before physical fallback selection."""
+    if scale == 1.0:
+        return estimates
+    diameter, sigma, mu_log, sigma_log = estimates
+    return diameter * scale, sigma * scale, mu_log + math.log(scale), sigma_log
 
 
 def phase_mask_moments(logits: torch.Tensor) -> torch.Tensor:

@@ -107,6 +107,12 @@ def test_frame_loop_retains_routed_crops_and_preserves_unsupported_paths(tmp_pat
         active = reuse and not recenter and frame_batch
         assert metrics["reuse_depth_crops"] == active
         assert metrics["slice_crops_scored"] == 6
+        assert metrics["diameter_training_pixel_pitch_um"] == 10
+        assert metrics["diameter_pitch_scale"] == 0.8
+        measured = pd.read_csv(run / "tracks_with_estdepth_slice_diameter.csv")
+        expected = torch.cat(diameter_inputs).mean((1, 2)).numpy() * 80
+        np.testing.assert_allclose(np.sort(measured.slice_diam_pred_um), np.sort(expected), rtol=1e-6)
+        np.testing.assert_array_equal(measured.diameter_um, depth.diameter_um)
         if active:
             # Three depths (2,5,8), two blocks per frame. Stable sort must retain
             # the original diameter batch/particle order after routing and ties.

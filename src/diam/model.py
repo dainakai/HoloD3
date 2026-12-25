@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from src.common.cuda_radial import CudaRadialReductions
 
 CHECKPOINT_FORMAT = "slice_diammodel_v1"
+# Production checkpoints predate explicit sampling metadata.
+DEFAULT_TRAINING_PITCH_UM = 10.0
 AREA_FORMAT = "area_diameter_v1"
 PHASE_AREA_FORMAT = "phase_area_diameter_v1"
 

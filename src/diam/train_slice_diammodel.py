@@ -39,9 +39,9 @@ def find_repo_root(start: Path) -> Path:
 
 REPO_ROOT = find_repo_root(Path(__file__).resolve())
 try:
-    from src.diam.model import DiameterNet, load_model, save_model_checkpoint
+    from src.diam.model import DEFAULT_TRAINING_PITCH_UM, DiameterNet, load_model, save_model_checkpoint
 except ModuleNotFoundError:  # Direct execution: python src/diam/train_slice_diammodel.py
-    from model import DiameterNet, load_model, save_model_checkpoint
+    from model import DEFAULT_TRAINING_PITCH_UM, DiameterNet, load_model, save_model_checkpoint
 
 DEFAULT_DATA_ROOT = Path("data/downloaded/diameter-combined")
 DEFAULT_CROPS_CSV = DEFAULT_DATA_ROOT / "crops.csv"
@@ -981,6 +981,8 @@ def prepare_output_dir(path: Path, *, overwrite: bool) -> Path:
 def run_train(args: argparse.Namespace) -> None:
     if args.epochs <= 0:
         raise ValueError("--epochs must be > 0")
+    if not math.isfinite(args.training_pixel_pitch_um) or args.training_pixel_pitch_um <= 0:
+        raise ValueError("--training-pixel-pitch-um must be finite and positive")
     determinism = seed_everything(args.seed, deterministic=args.deterministic)
     crops_csv, data_root, rows, input_metadata = prepare_input_data(args)
     augmentation = augmentation_from_args(args)
@@ -994,6 +996,7 @@ def run_train(args: argparse.Namespace) -> None:
     norm = {
         "log_diam_mean": float(log_train.mean()),
         "log_diam_std": float(max(log_train.std(), 1e-6)),
+        "training_pixel_pitch_um": args.training_pixel_pitch_um,
         "target": "log(diameter_um)",
     }
     run_meta: dict[str, Any] = {
@@ -1166,6 +1169,10 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--crops-csv", type=Path, default=DEFAULT_CROPS_CSV)
+    parser.add_argument(
+        "--training-pixel-pitch-um", type=float, default=DEFAULT_TRAINING_PITCH_UM,
+        help="Effective pixel pitch of the training crops in um/px, saved for inference (default: 10).",
+    )
     parser.add_argument(
         "--data-root",
         type=Path,

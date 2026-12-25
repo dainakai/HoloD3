@@ -69,8 +69,10 @@ from src.detection.depth_runtime import (  # noqa: E402
 from src.common.cuda_graph import CudaGraphScorer  # noqa: E402
 from src.common.cuda_fft import ReconstructionIFFT  # noqa: E402
 from src.diam.inference import (  # noqa: E402
+    convert_diameter_pitch,
     optimize_slice_model_backend,
     predict_diameter_batch,
+    training_pitch_um,
 )
 from src.diam.model import AreaDiameterNet, PhaseAreaDiameterNet, load_model as load_slice_model  # noqa: E402
 from src.diam.calibration import DiameterCalibration, METHOD as CALIBRATION_METHOD
@@ -712,6 +714,8 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
     area_model = isinstance(slice_model, AreaDiameterNet)
     if area_model and (args.crop_size != CROP or not math.isclose(acquisition.optics.pixel_pitch_um, slice_model.pitch_um)):
         raise ValueError("AreaDiameterNet requires 64 px crops at 10 um/px")
+    training_pitch = training_pitch_um(slice_model, slice_norm)
+    diameter_scale = 1.0 if area_model else acquisition.optics.pixel_pitch_um / training_pitch
     phase_diameter = isinstance(slice_model, PhaseAreaDiameterNet)
     if args.phase_centroids and not phase_diameter:
         raise ValueError("--phase-centroids requires the phase diameter checkpoint")
@@ -757,9 +761,8 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
             frame_correction_sec += time.perf_counter() - t0
 
     def predict(crops: torch.Tensor):
-        if calibration is not None:
-            return predict_diameter_batch(slice_model, crops, slice_norm, slice_calibration_scale, calibration)
-        return predict_diameter_batch(slice_model, crops, slice_norm, slice_calibration_scale)
+        estimates = predict_diameter_batch(slice_model, crops, slice_norm, slice_calibration_scale, calibration)
+        return convert_diameter_pitch(estimates, diameter_scale)
 
     df = pd.read_csv(input_path, nrows=args.row_limit if args.row_limit > 0 else None)
     required = {"frame", "file", "seg_xc", "seg_yc", "diameter_um"}
@@ -1610,6 +1613,8 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         "slice_checkpoint_epoch": int(slice_ckpt.get("epoch", -1)),
         "slice_model_norm": slice_norm,
         "slice_calibration_scale": float(slice_calibration_scale),
+        "diameter_training_pixel_pitch_um": training_pitch,
+        "diameter_pitch_scale": diameter_scale,
         "depth_crops_scored": int(depth_crops_scored),
         "slice_crops_scored": int(slice_crops_scored),
         "unique_frame_slices": int(unique_frame_slices),

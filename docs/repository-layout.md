@@ -35,6 +35,7 @@ HoloD3/
 ├── models/
 │   ├── production/           # Manifest plus ignored semantic checkpoint paths
 │   ├── optional/             # Local Center and RF-DETR particle checkpoints
+│   ├── experimental/         # Local phase-overlap, refocusing and radial models
 │   ├── initializers/         # Ignored detector reproduction initializers
 │   ├── remote_manifest.json  # Pinned model revision, byte sizes, and SHA-256 values
 │   └── README.md             # Model role and download map

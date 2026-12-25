@@ -15,6 +15,8 @@ The packaged checkpoints perform per-frame particle detection, axial focus selec
 
 The private model manifest pins one immutable Hugging Face revision. HoloD3 verifies size and SHA-256 before inference.
 
+The [reference manifest](../models/production/manifest.json) also records separate Center, RF-DETR and phase-overlap checkpoints. The [0.3.0 measurements](release-0.3.0.md) report detection and reconstruction on their respective evaluation sets.
+
 ## Detector
 
 The default detector is an Ultralytics YOLO26l checkpoint trained on MinIP particle boxes. Its final fine-tuning schedule combines experimental and synthetic projections with an explicit 4:1 experimental repeat ratio and uses experimental-only validation.

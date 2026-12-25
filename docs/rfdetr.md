@@ -16,7 +16,7 @@ Run these commands from the checkout. A separate environment keeps the default i
 UV_PROJECT_ENVIRONMENT=tmp/rf-only uv sync --frozen --no-default-groups --extra rfdetr
 tmp/rf-only/bin/holod3 fetch-models --scope reconstruction
 tmp/rf-only/bin/holod3 verify --detector rfdetr
-tmp/rf-only/bin/holod3 demo --detector rfdetr --limit 1 --run-dir runs/demo-rfdetr
+tmp/rf-only/bin/holod3 demo --preset portable-torch --detector rfdetr --limit 1 --run-dir runs/demo-rfdetr
 ```
 
 These commands use the portable Torch preset. The first command and the local detector checkpoint are sufficient for detector-only inference. On Windows use `tmp/rf-only/Scripts/holod3.exe` and set `UV_PROJECT_ENVIRONMENT` in your shell. For pip, use `pip install -e '.[rfdetr]'` in a fresh environment. A plain pip installation includes the shared package only. See [third-party notices](../THIRD_PARTY_NOTICES.md) for licensing and distribution limits.

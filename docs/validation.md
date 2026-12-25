@@ -1,5 +1,27 @@
 # Validation
 
+## Version 0.3.0
+
+The [release study summary](release-0.3.0.md) separates the detector benchmark from the depth and diameter benchmark. The merged suite passed 658 tests on an RTX 4060 Ti with all extras and local reference files installed. RF-DETR and Pydantic emitted five deprecation warnings. Reproduce the full checks with Python 3.12 and the [model files](../models/README.md).
+
+```bash
+uv sync --frozen --all-extras
+uv run --frozen --all-extras pytest -q
+uv run --frozen --all-extras ruff check .
+```
+
+The release checks covered all three detectors with automatic phase-overlap selection. The Center-only run used a fresh source checkout with just the new model files, no original production checkpoints and no Ultralytics, RF-DETR, torchvision or Polars. To repeat it, copy the demo YAML next to the original, change only `frames.minip` to `null`, keep `transforms.minip` as an empty list and use the [Center installation](center.md#checkpoint-and-installation).
+
+```bash
+tmp/center-runtime/bin/holod3 verify --detector center --phase-overlap
+tmp/center-runtime/bin/holod3 infer --detector center --limit 0 \
+  --acquisition data/demo/experimental/raw-dual.yaml --run-dir runs/check-center-raw
+tmp/center-runtime/bin/holod3 infer --detector center --phase-overlap --limit 1 \
+  --acquisition data/demo/experimental/acquisition-gabor.yaml --run-dir runs/check-center-gabor
+```
+
+Inspect the projection method and iteration count in `pipeline_summary.json`, then check `rim_z_um`, `rim_depth_um` and `rim_diameter_um` for finite values in the CSV.
+
 See [local refinement results](refinement.md) for the paired 12-frame comparison, the corrected depth coordinate convention, diameter tests and runtime measurements.
 
 ## Automated coverage

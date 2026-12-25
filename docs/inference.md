@@ -55,12 +55,14 @@ Two optional estimators preserve the original particle columns. [Rim correction]
 
 ### Phase-overlap presets
 
-All three presets use the production detector and five files from the update in `models/experimental/phase-overlap/`. The production download omits these five files.
+All three presets accept YOLO26-L (default), Center or RF-DETR via `--detector`. They require five separately supplied files in `models/experimental/phase-overlap/`. The production download omits these five files.
 
 - `complex-mixed16.pt` and `axial-mixed16.pt` rank and refine depth.
 - `area-phase.pt` estimates particle area.
 - `pair-overlap.json` compares candidate foci.
 - `rim-large.pt` corrects depth and diameter at the particle rim.
+
+Run `holod3 verify --phase-overlap --detector center` to check all five files together with the Center checkpoint. Substitute `yolo` or `rfdetr` for the corresponding detector. The [reference manifest](../models/production/manifest.json) records sizes and SHA-256 digests. Inference checks the selected reference paths by default and records the actual files used. The optional quality scorer was fitted with the reference YOLO detector and requires matching model fingerprints.
 
 Auto and the On switch choose a device automatically and use Torch and pandas when the optional CUDA kernels and Polars are unavailable. For the explicitly named phase-overlap presets, install the GPU and CSV extras with `uv sync --frozen --extra gpu --extra csv`.
 
@@ -110,11 +112,11 @@ With the same option enabled, HoloD3 can advance the spectrum to the next sample
 
 With `runtime.inline_stages: true` on a shared CUDA device, `runtime.overlap_detection_roi: true` measures the previous detector batch on the CPU while the GPU processes the next batch. The detector flushes complete frames to disk before sharing each byte offset. The measurement worker reads the same CSV records in order, so the track IDs and coordinates are unchanged. Allow the worker to read the run directory while detection is writing it. The option defaults to false. CPU, separate processes and mixed devices use sequential execution.
 
-When CUDA detection overlaps with ROI measurement, a worker thread imports the detector's torchvision dependency while the main thread reconstructs MinIP images from raw camera pairs. This works with both direct and interpolated projection. Supplied projections skip this import step. Model setup and prediction still run on the main thread. The pipeline summary records this as `preload_torchvision`. The MinIP time includes waiting for the import, if necessary.
+When YOLO detection on CUDA overlaps with ROI measurement, a worker thread imports torchvision while the main thread reconstructs MinIP images from raw camera pairs. This works with both direct and interpolated projection. Supplied projections, Center and RF-DETR skip this import step. Model setup and prediction still run on the main thread. The pipeline summary records this as `preload_torchvision`. The MinIP time includes waiting for the import, if necessary.
 
 When overlap is active and `detection.image_load_workers` is positive, the detector prepares up to one additional batch of images while predicting the current batch. It consumes images in the original order. The raw detection summary records `image_batch_prefetch`. With prefetching, `image_load_sec_total` measures time spent submitting and waiting for images on the main thread.
 
-During overlapped CUDA detection, native-size contrast images use a single grayscale plane for transfer. The GPU expands the normalized values into a contiguous three-channel tensor. The detector falls back to Ultralytics preprocessing for resizing, padding and arrays with independent color channels. The raw detection summary counts the images that used this path in `single_plane_frames`.
+During overlapped YOLO detection on CUDA, native-size contrast images use a single grayscale plane for transfer. The GPU expands the normalized values into a contiguous three-channel tensor. The detector falls back to Ultralytics preprocessing for resizing, padding and arrays with independent color channels. The raw detection summary counts the images that used this path in `single_plane_frames`. Center consumes grayscale images directly.
 
 The pipeline summary records whether the stages overlapped. In that case the detector time includes concurrent work and the ROI step records only the additional wall time, so the two times can be added. The standalone measurement summary includes the time spent waiting for the detector.
 

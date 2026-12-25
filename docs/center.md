@@ -20,10 +20,12 @@ Detector-only inference needs just the detector checkpoint. To run the complete 
 ```bash
 tmp/center-runtime/bin/holod3 fetch-models --scope reconstruction
 tmp/center-runtime/bin/holod3 verify --detector center
-tmp/center-runtime/bin/holod3 demo --detector center --limit 1 --run-dir runs/demo-center
+tmp/center-runtime/bin/holod3 demo --preset portable-torch --detector center --limit 1 --run-dir runs/demo-center
 ```
 
 The `verify` command checks the reference paths and hashes from the [model manifest](../models/production/manifest.json). Use a fresh output directory for each run. The demo writes particle coordinates, depth and diameter to `particles_3d.csv` and records the detector and checkpoint hashes in `pipeline_summary.json`.
+
+To combine Center with the new estimator, follow the [phase-overlap example](../README.md#center-with-phase-overlap-inference). That configuration needs only the Center checkpoint and the five phase-overlap files. The [3D results below](#held-out-synthetic-holograms) used the original estimator.
 
 ## Choosing a detector
 

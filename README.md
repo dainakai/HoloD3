@@ -15,13 +15,15 @@ HoloD3 detects particles in hologram minimum-intensity projections (MinIP), esti
 
 Particle measurements are independent per frame. Optional background removal uses neighbouring frames to estimate illumination. HoloD3 does not perform temporal tracking.
 
-Version 0.2.2 accelerates the TensorRT production path by reusing selected depth crops and inference inputs, and fusing inverse-FFT normalization. See [runtime options and numerical behavior](docs/inference.md#tensorrt-reuse-in-v022) and [release validation](docs/validation.md#version-022-tensorrt-validation).
+## What's new in 0.3.0
 
-The [experimental refinement presets](docs/refinement.md) add particle-local refocusing and a compact diameter model. On 3,680 matched synthetic particles with fixed detections, `refined-area` reduced depth MAE from 509 to 80 µm and diameter MAE from 3.59 to 1.05 µm. Use `refined-torch` to try refocusing with the existing production checkpoints.
+Choose the detector and the depth and diameter estimator independently in the CLI, Python API or Web UI. See the [release notes and benchmark limitations](docs/release-0.3.0.md).
 
-With the five experimental weights installed, HoloD3 selects [phase-overlap-i56](docs/inference.md#phase-overlap-presets) automatically for compatible dual-camera phase retrieval. Single Gabor keeps the original estimator unless you request `--phase-overlap`. Use `--no-phase-overlap` to disable the update. An explicit preset pins that configuration. The corrected measurements appear in `rim_z_um`, `rim_depth_um` and `rim_diameter_um`.
+- **Detection.** YOLO26-L remains the default. Select [HoloD3 Center](docs/center.md) for a compact, single-channel PyTorch detector or [RF-DETR Large](docs/rfdetr.md) for transformer-based detection.
+- **Depth and diameter.** Compatible dual-camera acquisitions with phase retrieval automatically use [phase-overlap-i56](docs/inference.md#phase-overlap-presets) when its five reference files are installed. Single Gabor keeps the original estimator unless you request `--phase-overlap`. Use `--no-phase-overlap` to keep the original estimator in both modes. An explicit preset pins that configuration.
+- **Results.** Read `rim_z_um`, `rim_depth_um` and `rim_diameter_um` for the corrected measurements. The original columns remain available. Accuracy on real Gabor images still requires calibration.
 
-The [radial-area preset](docs/radial-depth.md) scores axial neighbours together and measures diameter on the locally refocused crop. It requires two experimental checkpoints.
+The [model guide](models/README.md) lists the separately supplied checkpoints. The production download in the quick start installs the original four models. You can also try [local refocusing](docs/refinement.md) with these models using `--preset refined-torch` or explore [radial depth scoring](docs/radial-depth.md) with separate checkpoints.
 
 ## One-frame quick start
 
@@ -67,6 +69,16 @@ uv run --frozen --extra rfdetr holod3 demo --detector rfdetr --limit 1 --run-dir
 ```
 
 The default uv groups install Ultralytics. The [Center guide](docs/center.md) and [RF-DETR guide](docs/rfdetr.md) show how to install either detector in a separate environment without Ultralytics. With pip, use `pip install -e .` for Center, `pip install -e '.[yolo]'` for YOLO or `pip install -e '.[rfdetr]'` for RF-DETR.
+
+### Center with phase-overlap inference
+
+With the Center checkpoint and five [phase-overlap files](docs/inference.md#phase-overlap-presets) installed, verify the exact combination and run the two-camera demo. These commands use a separate environment and only those six model files.
+
+```bash
+UV_PROJECT_ENVIRONMENT=tmp/center-runtime uv sync --frozen --no-default-groups
+tmp/center-runtime/bin/holod3 verify --detector center --phase-overlap
+tmp/center-runtime/bin/holod3 demo --detector center --phase-overlap --limit 1 --run-dir runs/center-phase
+```
 
 ## Web UI
 
@@ -211,6 +223,7 @@ Run individual stages after reviewing GPU device values and storage requirements
 - [Architecture](docs/architecture.md): processing flow and extension points.
 - [Model card](docs/model-card.md): model domains, metrics, and limitations.
 - [Validation](docs/validation.md): tests and recorded smoke results.
+- [Version 0.3.0](docs/release-0.3.0.md) covers detector selection, measurement changes and separate benchmark results.
 - [Version 0.2.1](docs/release-0.2.1.md): output-preserving CUDA optimizations, validation, and measured performance.
 - [Repository layout](docs/repository-layout.md): directory ownership, downloaded assets, and run outputs.
 

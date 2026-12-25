@@ -25,6 +25,16 @@ print(result.visualization_html)
 
 The default pipeline resolves the [automatic policy](inference.md#presets) for every acquisition. Pass `phase_overlap=True` to opt in on single Gabor or `phase_overlap=False` to disable the update. Passing a named preset such as `HoloD3Pipeline("portable-torch")` pins it for every call.
 
+To use the automatic estimator with an alternate detector, resolve the acquisition first and then select the detector. Use the same acquisition for the run.
+
+```python
+from holod3 import HoloD3Pipeline, PipelineConfig
+
+acquisition = "data/demo/experimental/acquisition.yaml"
+config = PipelineConfig.for_acquisition(acquisition, fallback="portable-torch").with_detector("center")
+result = HoloD3Pipeline(config).run(acquisition=acquisition, run_dir="runs/center-auto", limit=1)
+```
+
 ## Separate acquisition and model policy
 
 An acquisition configuration owns scientific input geometry: image paths, holography mode, wavelength, pixel pitch, reconstruction origin/grid, calibration, and transforms.
@@ -129,6 +139,8 @@ Transform plugins run inside the HoloD3 process. Treat them as trusted code, pin
 ## Output consumption
 
 Use `row_id` as the stable row key for one run. `track_id` is retained for compatibility but is unique per detection and does not represent a trajectory. Use `frame` and `file` for frame grouping, `x_um/y_um/z_um` for the relative 3D scatter coordinate, `depth_um` for absolute configured axial depth, and `final_diameter_um` for the post-fallback estimate.
+
+For phase-overlap results, take `rim_z_um`, `rim_depth_um` and `rim_diameter_um` together for relative depth, absolute depth and diameter. The original columns retain the estimates before rim correction. Inspect `rim_applied` for the per-row correction flag and `pipeline_summary.json` for the selected detector and model hashes.
 
 Downstream code should preserve these provenance columns:
 

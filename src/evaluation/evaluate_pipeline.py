@@ -9,13 +9,8 @@ import math
 from pathlib import Path
 from typing import Any
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-from scipy.optimize import linear_sum_assignment  # noqa: E402
+import numpy as np
+import pandas as pd
 
 
 BINS = ((25.0, 60.0), (60.0, 160.0), (160.0, 250.0), (250.0, 400.0), (400.0, 500.000001))
@@ -82,6 +77,8 @@ def associate_counts(truth: pd.DataFrame, predictions: pd.DataFrame, gate_px: fl
 def match_frame(truth: pd.DataFrame, predictions: pd.DataFrame, gate_px: float) -> list[tuple[int, int, float]]:
     if truth.empty or predictions.empty:
         return []
+    from scipy.optimize import linear_sum_assignment
+
     txy = truth[["x_px", "y_px"]].to_numpy(np.float64)
     pxy = predictions[["xc", "yc"]].to_numpy(np.float64)
     dist = np.linalg.norm(txy[:, None, :] - pxy[None, :, :], axis=2)
@@ -281,6 +278,11 @@ def evaluate(
 
 
 def plot_by_bin(by_bin: pd.DataFrame, out_dir: Path) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     x = np.arange(len(by_bin))
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
     axes[0].bar(x, by_bin["recall"])

@@ -10,7 +10,7 @@ uv run --frozen --all-extras pytest -q
 uv run --frozen --all-extras ruff check .
 ```
 
-The release checks covered all three detectors with automatic phase-overlap selection. The Center-only run used a fresh source checkout with just the new model files, no original production checkpoints and no Ultralytics, RF-DETR, torchvision or Polars. To repeat it, copy the demo YAML next to the original, change only `frames.minip` to `null`, keep `transforms.minip` as an empty list and use the [Center installation](center.md#checkpoint-and-installation).
+The release checks covered all three detectors with automatic phase-overlap selection. The Center-only run used a fresh source checkout with just the new model files, no original production checkpoints and no Ultralytics, RF-DETR, torchvision or Polars. To repeat it, copy `data/demo/experimental/acquisition.yaml` to `data/demo/experimental/raw-dual.yaml`, change only `frames.minip` to `null`, keep `transforms.minip` as an empty list and use the [Center installation](center.md#checkpoint-and-installation).
 
 ```bash
 tmp/center-runtime/bin/holod3 verify --detector center --phase-overlap
@@ -54,6 +54,8 @@ Run the fast suite:
 uv run pytest -m "not integration and not slow"
 uv run ruff check .
 ```
+
+On a fresh checkout with the default uv groups, no local weights and CUDA disabled, the fast suite passed 536 tests with 105 skips and 10 deselections. Optional training and GPU dependencies affect which tests run. Two expected warnings reported the automatic fallback when the phase-overlap files were absent.
 
 Run model/GPU integration checks after fetching checkpoints:
 

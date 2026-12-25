@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Particle benchmark · HoloD3</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap brand">
+  <svg viewBox="0 0 42 42" width="37" height="37" fill="none" stroke="currentColor" aria-hidden="true">
+    <circle cx="21" cy="21" r="19"/><circle cx="21" cy="21" r="14" stroke-width="1.6"/>
+    <circle cx="21" cy="21" r="9" stroke-width="2.3"/><circle cx="21" cy="21" r="4" fill="currentColor"/>
+  </svg>
+  <strong>HoloD3</strong><span class="rule"></span><span>Methods &amp; performance</span>
+  <nav><a href="#comparison">Results</a><a href="#distributions">Distributions</a><a href="#scene">Frame</a><a href="#protocol">Protocol</a></nav>
+</div></header>
+<main class="wrap">
+  <div class="intro"><div><h1>Particle benchmark</h1>
+    <p>Three sampling geometries · 15 test frames · 2,050 simulated particles</p></div>
+    <button id="download" class="action" title="Export every available method and gate for this geometry">Download scores ↓</button>
+  </div>
+  <section aria-label="Optical configuration" class="scenes" id="cases"></section>
+  <div class="controls" id="comparison">
+    <div><span class="tag">Input</span><div class="seg" id="views"></div></div>
+    <div><span class="tag">XY gate [px]</span><div class="seg" id="gates"></div></div>
+    <output id="context"></output>
+  </div>
+  <section class="paper">
+    <div class="sectionhead"><div><h2>Detection and measurement</h2>
+      <p>Choose the rows to overlay in the figures. Errors use matched particles only.</p></div>
+      <div class="cluster"><button id="all">Show all</button><button id="reset">Reset</button></div>
+    </div>
+    <div class="scroll" tabindex="0" aria-label="Method comparison"><table id="scores"></table></div>
+    <div id="foot"></div>
+    <p class="note" id="sampling"></p>
+  </section>
+  <section class="paper" id="distributions">
+    <div class="sectionhead"><div><h2>Error distributions</h2><p id="distnote"></p></div>
+      <div class="seg" id="fields"></div>
+    </div>
+    <div class="options">
+      <label>True diameter [µm] <select id="sizeGroup" aria-label="True diameter [µm]"></select></label>
+      <label><input type="checkbox" id="miss"> CDF over all targets</label>
+      <label><input type="checkbox" id="common"> Match the same targets across methods</label>
+      <label><input type="checkbox" id="tails"> Show the full range</label>
+      <label id="rescaleLabel"><input type="checkbox" id="rescale"> Pitch diagnostic</label>
+    </div>
+    <div class="plots">
+      <figure><figcaption id="cdfTitle"></figcaption><div class="chart" id="cdf"></div></figure>
+      <figure><figcaption class="histhead"><span id="histTitle"></span>
+        <label>Zoom <select id="zoom"><option value="auto">Auto</option><option value="1">1×</option><option value="5">5×</option><option value="20">20×</option><option value="100">100×</option></select></label></figcaption><div class="chart" id="hist"></div></figure>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="readouts"><label for="threshold">Error limit <strong id="limit"></strong></label>
+      <input type="range" min="0" max="1000" value="400" id="threshold">
+      <div id="probe"></div>
+    </div>
+    <div class="scroll" tabindex="0" aria-label="Distribution summary"><table id="stats"></table></div>
+    <p id="rangeNote" class="note"></p>
+    <button id="pairs">Download particle matches ↓</button>
+  </section>
+  <section class="paper">
+    <div class="sectionhead"><div><h2>Detection across frames</h2><p id="gatenote"></p></div>
+      <div class="seg" id="detectionView"></div>
+    </div>
+    <div class="plots">
+      <figure><figcaption>Recall</figcaption><div class="chart" id="recall"></div></figure>
+      <figure><figcaption>Precision</figcaption><div class="chart" id="precision"></div></figure>
+    </div>
+    <div class="legend" id="gatelegend"></div>
+    <p class="note" id="gateHelp"></p>
+    <details><summary>Individual frame scores</summary>
+      <div class="scroll" tabindex="0" aria-label="Per-frame detection metrics"><table id="perframe"></table></div>
+      <button id="getFrames">Download frame scores ↓</button>
+    </details>
+  </section>
+  <section class="paper" id="scene">
+    <div class="sectionhead"><div><h2>Inspect the first test frame</h2><p>Original primary hologram with ground truth and model output. Select a marker to inspect its measurement.</p></div>
+      <label class="select">Method <select id="method"></select></label>
+    </div>
+    <div class="inspect">
+      <div id="plane"></div>
+      <div><div id="key"></div><div id="particle" aria-live="polite"></div>
+        <label class="switch"><input type="checkbox" id="marks" checked> Show particle markers</label>
+        <button id="worst">Largest depth error</button>
+        <p class="note">The circle radius follows the simulated particle diameter. Markers denote predicted centers. Error signs use prediction minus truth.</p>
+      </div>
+    </div>
+  </section>
+  <section class="paper" id="protocol">
+    <h2>Reading the comparison</h2>
+    <div class="protocol">
+      <div><h3>Images &amp; matching</h3><p id="conditions"></p>
+        <p>Maximum-cardinality matching minimizes total lateral distance within the gate. Depth and size never decide a match. Precision counts correct predictions among all predictions. Recall counts detected particles among all targets.</p></div>
+      <div><h3>Models &amp; timing</h3><p id="timing"></p>
+        <p><span id="hardware"></span> includes startup, raw image input, reconstruction, detection and CSV output. HoloD3 runs one five-frame CLI batch. RIHVR runs two executables per frame. These are workload averages. Startup contributes to each one.</p></div>
+      <div><h3>RIHVR &amp; limitations</h3><p id="oracle"></p><p id="timedetail"></p>
+        <p>RIHVR reports intensity-weighted component centroids. Its diameter here is an external proxy from inclusive component bounds. The native inverse exited during cleanup after saving results. Iterations, saved projections and successful segmentation were checked. <a href="https://github.com/GRJ-Satyakama/RIHVR---Regularized-Inverse-Holographic-Volume-Reconstruction/tree/6dde4f77c0987a08a6e320cf50f90b206e8920ea" target="_blank" rel="noopener">Public CUDA implementation ↗</a></p></div>
+    </div>
+  </section>
+</main>
+<footer class="wrap">HoloD3 · Synthetic particle benchmark <a href="https://github.com/dainakai/HoloD3" target="_blank" rel="noopener">Source on GitHub ↗</a></footer>
+<noscript>Enable JavaScript to explore this local benchmark.</noscript>
+<script src="measurements.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

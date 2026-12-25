@@ -4,6 +4,8 @@
 
 The packaged checkpoints perform per-frame particle detection, axial focus selection, and diameter estimation for the validated HoloD3 dual-camera phase-retrieval domain. They are research artifacts for controlled holographic acquisitions, not general-purpose object or depth models.
 
+The [algorithm guide](algorithms.md) explains model inputs, selection rules and output units. The [multi-geometry benchmark](particle-benchmark.md) measures sensitivity to sampling, sensor count and detector choice. Its synthetic Gabor tests include off-grid diameter bias.
+
 ## Artifacts
 
 | Role | File | SHA-256 |

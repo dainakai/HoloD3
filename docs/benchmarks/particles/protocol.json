@@ -1,0 +1,1152 @@
+{
+  "evaluation_device": "an RTX 4080 SUPER",
+  "dataset": {
+    "seed": 81357021,
+    "test_frames": 5,
+    "cases": {
+      "fine": {
+        "pitch": 5,
+        "start": 15000,
+        "step": 50,
+        "planes": 256,
+        "diameter": [
+          20,
+          65
+        ],
+        "count": 90
+      },
+      "reference": {
+        "pitch": 10,
+        "start": 80200,
+        "step": 100,
+        "planes": 1024,
+        "diameter": [
+          40,
+          200
+        ],
+        "count": 140
+      },
+      "coarse": {
+        "pitch": 15,
+        "start": 130000,
+        "step": 300,
+        "planes": 256,
+        "diameter": [
+          120,
+          375
+        ],
+        "count": 180
+      }
+    },
+    "wavelength_um": 0.6328,
+    "sha256": {
+      "beam.png": "e754089e9763ee227d4ae1d5d19bfefe58c95e1efc20783afb0c6497a4a9babd",
+      "coarse/calibration/primary/0000.png": "a07062b7d749c0fe8dc4f7b6b4bfc66808ce268e7e4dff947622b735dc87796b",
+      "coarse/calibration/single.yaml": "d8bb1e4217b1f91de47709ca90adbd629d118ddf33fdfc8df819b48c61b54848",
+      "coarse/calibration/truth.csv": "db773b2162eaf6383efb0cd12e58973386170dab0e862682c4ec8eb9c66d69e5",
+      "coarse/test/primary/0001.png": "495e8fda94cd290996df062cf1b44cb607f0ac073f87c2f5c262e9a51846437e",
+      "coarse/test/primary/0002.png": "928089d1847c9834c139181f64d67d083a3462ee8148bfc6c446af2171934e35",
+      "coarse/test/primary/0003.png": "c0aa3474cf851c90eee90171217122be7ef8e4401175d6d5c9d24d90b018d2a0",
+      "coarse/test/primary/0004.png": "9f37dc975d14f3756fe43c96cd0bd370ef9dbaf39f2c4f236c085cfc76cf8fbc",
+      "coarse/test/primary/0005.png": "6e4d3f5757dcf59d0c866d6f041fce2c5ad8dca3d03331537a14d9805e5baa88",
+      "coarse/test/single.yaml": "d8bb1e4217b1f91de47709ca90adbd629d118ddf33fdfc8df819b48c61b54848",
+      "coarse/test/truth.csv": "b76d741a3e698bfe215f576e55485cb0ac65b8e410a78ff418dbd13db4ec7401",
+      "fine/calibration/primary/0000.png": "240d40c3d0b25d2b4c80f7ccd4ed8fda1d7c3e09603a3c92526665d2b1c66829",
+      "fine/calibration/single.yaml": "8c1ac2fe0f45edcba674ecfea41135021a10c104daf50960b420f44abab98fb8",
+      "fine/calibration/truth.csv": "4540d556643b25e5b45778a1241356b4e34447310d72faf4f8b1ea9cae47de2d",
+      "fine/test/primary/0001.png": "be3f319224ab16af8ce0a5b6e29a0efdc31d2f34ef91bbd87946bace80ba68b7",
+      "fine/test/primary/0002.png": "67ccdad9555aa979aca885bfb18f5adfd83bd6b044ac03abde4c5280903d597e",
+      "fine/test/primary/0003.png": "a17b9579a9792fca146e3a7af7f21f022c04d48c43016fbcce822c7216a3da3a",
+      "fine/test/primary/0004.png": "8c73869a9a208dfc49d556d4c58c26e920893786f1d42242423c3cad7b23584b",
+      "fine/test/primary/0005.png": "e18f94593fae74c199b927f5342e32948c92701ab8b7f6a2e6cd6244c68adcda",
+      "fine/test/single.yaml": "8c1ac2fe0f45edcba674ecfea41135021a10c104daf50960b420f44abab98fb8",
+      "fine/test/truth.csv": "bceebf9eb227444ed62fe1d908278edad7f826e50d109d8a3a46fe66e4f52984",
+      "reference/calibration/primary/0000.png": "d825b24947e41bce6ab367473ae2291e20386ce2a909253fda70b2ccffc590bd",
+      "reference/calibration/single.yaml": "5ead97500de8c1fc6135a2ee8557c58d87eba7426eceed87eeb86433041c514a",
+      "reference/calibration/truth.csv": "2eadd1c7b9b4cfc6cfb4a03473b81c444c1614391f121671d620f6e2e264a68d",
+      "reference/test/dual.yaml": "b33927bc5bb22268f1a4ffbfc9342c38b60244cc0b6aa63457fb118ed8122996",
+      "reference/test/primary/0001.png": "c7e655ab895fcbddf0c37e6bd92d20b8a3e4e5a887f8806865ce2c71b11dc1d6",
+      "reference/test/primary/0002.png": "4ef39355fc23e224913e0f0de7d787cb18d2a33c7d150859e1fdf58dbda691e1",
+      "reference/test/primary/0003.png": "bd8e98ff4780af4db7d67f2320559b9ee376f409853c45494dbe92bc0665bb60",
+      "reference/test/primary/0004.png": "45feb529765d0e2b21653cb4a600a841735dc2a35a3a24a91b9e88cdd31e7170",
+      "reference/test/primary/0005.png": "bee86ca2d0fbe1ab44a4f8db6ab9869ca16180a99581421fbbbda85901aa4a50",
+      "reference/test/secondary/0001.png": "a801acf17d914642a566a52dbe3b5cc9ce583495c8ada6296f0d55fc8f3bd388",
+      "reference/test/secondary/0002.png": "120c43421cbb4c7157f1e74ea5f62f367f2ef56fe959e27a210a240e7de6597c",
+      "reference/test/secondary/0003.png": "479bc7c67765ecbfe8ec60c1bfb4abad14d58195c0975da5cfa055e4db9fbb32",
+      "reference/test/secondary/0004.png": "efaed2c07b625784e5a573fce918dba60decc120e0f4f0b980428fbefd69cc5b",
+      "reference/test/secondary/0005.png": "6c57d1865e3ef2fddd29d09d823d684af33a9d15d9b28808ed75f7b0f8f54e9f",
+      "reference/test/single.yaml": "5ead97500de8c1fc6135a2ee8557c58d87eba7426eceed87eeb86433041c514a",
+      "reference/test/truth.csv": "26d1acadfc3b91b07276e029844c1bb98793421abb3c179b09fa2593200434dc"
+    }
+  },
+  "source": {
+    "v0.1.1": "bdd7cf0d1ce57a86e7e9205b493ecd5fdc04bc50",
+    "v0.2.2": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
+    "v0.3.0": "742a5c9d33026f4611aa7f65562ea718ebed52b5"
+  },
+  "methods": {
+    "011": [
+      "v0.1.1",
+      "yolo",
+      "portable-torch",
+      "single"
+    ],
+    "022": [
+      "v0.2.2",
+      "yolo",
+      "portable-torch",
+      "single"
+    ],
+    "030": [
+      "v0.3.0",
+      "yolo",
+      "portable-torch",
+      "single"
+    ],
+    "center": [
+      "v0.3.0",
+      "center",
+      "portable-torch",
+      "single"
+    ],
+    "rf": [
+      "v0.3.0",
+      "rfdetr",
+      "portable-torch",
+      "single"
+    ],
+    "phase": [
+      "v0.3.0",
+      "yolo",
+      "phase-overlap-i56",
+      "single"
+    ],
+    "center-phase": [
+      "v0.3.0",
+      "center",
+      "phase-overlap-i56",
+      "single"
+    ],
+    "dual-022": [
+      "v0.2.2",
+      "yolo",
+      "portable-torch",
+      "dual"
+    ],
+    "dual-phase": [
+      "v0.3.0",
+      "yolo",
+      "phase-overlap-i56",
+      "dual"
+    ],
+    "dual-center": [
+      "v0.3.0",
+      "center",
+      "phase-overlap-i56",
+      "dual"
+    ]
+  },
+  "binaries": {
+    "sparse-inverse-recon": "0395dd538c869d4ef42b4a58f9f50f627c7ef15a9c696fa07cb252a24ac9dc8d",
+    "segmentation": "31862dba43c55b6ec34461edf81938c49800ffa2fa0bd65ad61192c940f3d292"
+  },
+  "rihvr_source": "https://github.com/GRJ-Satyakama/RIHVR---Regularized-Inverse-Holographic-Volume-Reconstruction/tree/6dde4f77c0987a08a6e320cf50f90b206e8920ea",
+  "checkpoint_manifest": "models/production/manifest.json",
+  "python": "3.12.12",
+  "packages": {
+    "torch": "2.12.1",
+    "cuda-python": "13.3.1",
+    "nvmath-python": "1.0.0",
+    "numpy": "2.5.1",
+    "scipy": "1.18.0",
+    "polars": "1.42.1",
+    "rfdetr": "1.8.3",
+    "ultralytics": "8.4.91",
+    "pandas": "3.0.3",
+    "opencv-python": "5.0.0.93",
+    "pillow": "12.3.0"
+  },
+  "runtime": {
+    "fine": {
+      "011": {
+        "seconds": 20.632602739147842,
+        "frames": 5,
+        "commit": "bdd7cf0d1ce57a86e7e9205b493ecd5fdc04bc50",
+        "seconds_per_frame": 4.126520547829569,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.7757539674639702
+          ],
+          [
+            "yolo_raw_minip_detection",
+            10.25283535476774
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.733613584190607
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.263003312982619
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "022": {
+        "seconds": 19.26787616685033,
+        "frames": 5,
+        "commit": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
+        "seconds_per_frame": 3.8535752333700657,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.4108155444264412
+          ],
+          [
+            "yolo_raw_minip_detection",
+            9.227609988301992
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.6806046376004815
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.289725434035063
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "030": {
+        "seconds": 19.186094301752746,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 3.837218860350549,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.4295320874080062
+          ],
+          [
+            "yolo_raw_minip_detection",
+            9.238388358615339
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.6535569475963712
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.223468005657196
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "center": {
+        "seconds": 11.15877843182534,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 2.231755686365068,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.37442509829998016
+          ],
+          [
+            "center_raw_minip_detection",
+            2.16231254581362
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.6543796695768833
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            3.549840328283608
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "rf": {
+        "seconds": 17.03256851248443,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 3.4065137024968863,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.44762591924518347
+          ],
+          [
+            "rfdetr_raw_minip_detection",
+            7.149250368587673
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.6877391142770648
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.149009278044105
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "rihvr": {
+        "seconds": 57.79136661160737,
+        "frames": 5,
+        "seconds_per_frame": 11.558273322321474,
+        "native": [
+          {
+            "inverse_s": 8.141155389137566,
+            "segmentation_s": 3.6040390292182565,
+            "cleanup_warning": true,
+            "tau": 0.17676052127802433,
+            "tv": 0.17676052127802433,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 8.162957220338285,
+            "segmentation_s": 3.3902247240766883,
+            "cleanup_warning": true,
+            "tau": 0.1670569120238859,
+            "tv": 0.1670569120238859,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 8.051717483438551,
+            "segmentation_s": 3.382069610990584,
+            "cleanup_warning": true,
+            "tau": 0.17460970457867897,
+            "tv": 0.17460970457867897,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 8.031281012110412,
+            "segmentation_s": 3.8423172337934375,
+            "cleanup_warning": true,
+            "tau": 0.1823060476477816,
+            "tv": 0.1823060476477816,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 8.010228287428617,
+            "segmentation_s": 3.1753766210749745,
+            "cleanup_warning": true,
+            "tau": 0.1719688830986823,
+            "tv": 0.1719688830986823,
+            "centroid_fallback": []
+          }
+        ],
+        "tuning_s": 117.4368161354214,
+        "calibration": [
+          {
+            "settings": [
+              2.6,
+              2.6,
+              20
+            ],
+            "thresholds": {
+              "0.5": {
+                "inverse_s": 22.731517668813467,
+                "segmentation_s": 10.622534413821995,
+                "cleanup_warning": true,
+                "tau": 0.18186403133484008,
+                "tv": 0.18186403133484008,
+                "centroid_fallback": []
+              },
+              "4": {
+                "inverse_s": 22.731517668813467,
+                "segmentation_s": 9.351279585622251,
+                "cleanup_warning": true,
+                "tau": 0.18186403133484008,
+                "tv": 0.18186403133484008,
+                "centroid_fallback": []
+              },
+              "20": {
+                "inverse_s": 22.731517668813467,
+                "segmentation_s": 7.18949852604419,
+                "cleanup_warning": true,
+                "tau": 0.18186403133484008,
+                "tv": 0.18186403133484008,
+                "centroid_fallback": []
+              }
+            }
+          },
+          {
+            "settings": [
+              1.6,
+              3.6,
+              10
+            ],
+            "thresholds": {
+              "0.5": {
+                "inverse_s": 16.879310896620154,
+                "segmentation_s": 26.18286611046642,
+                "cleanup_warning": true,
+                "tau": 0.1119163269752862,
+                "tv": 0.25181173569439397,
+                "centroid_fallback": []
+              },
+              "4": {
+                "inverse_s": 16.879310896620154,
+                "segmentation_s": 14.785906872712076,
+                "cleanup_warning": true,
+                "tau": 0.1119163269752862,
+                "tv": 0.25181173569439397,
+                "centroid_fallback": []
+              },
+              "20": {
+                "inverse_s": 16.879310896620154,
+                "segmentation_s": 9.693902061320841,
+                "cleanup_warning": true,
+                "tau": 0.1119163269752862,
+                "tv": 0.25181173569439397,
+                "centroid_fallback": []
+              }
+            }
+          }
+        ],
+        "selected": {
+          "case": "fine",
+          "settings": [
+            2.6,
+            2.6,
+            20
+          ],
+          "threshold": 0.5,
+          "min_voxels": 5,
+          "truth": 90,
+          "predictions": 90,
+          "tp": 90,
+          "fp": 0,
+          "fn": 0,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0,
+          "xy_px_mae": 0.07963049758916368,
+          "xy_px_median_ae": 0.06486861356444626,
+          "xy_px_p90_ae": 0.13817352015505793,
+          "xy_px_p95_ae": 0.1601051428997659,
+          "xy_px_rmse": 0.0930420165582882,
+          "depth_um_mae": 52.22399835951575,
+          "depth_um_median_ae": 23.799302620953313,
+          "depth_um_p90_ae": 138.8487460280173,
+          "depth_um_p95_ae": 210.8535837385875,
+          "depth_um_rmse": 84.8831083780822,
+          "depth_um_bias": -22.637310391329326,
+          "diameter_um_mae": 1.7984738293242521,
+          "diameter_um_median_ae": 1.7531785536118925,
+          "diameter_um_p90_ae": 3.2023031543069007,
+          "diameter_um_p95_ae": 4.163295651762808,
+          "diameter_um_rmse": 2.1760890655223646,
+          "diameter_um_bias": -1.002500640030287
+        }
+      }
+    },
+    "reference": {
+      "011": {
+        "seconds": 27.59740250557661,
+        "frames": 5,
+        "commit": "bdd7cf0d1ce57a86e7e9205b493ecd5fdc04bc50",
+        "seconds_per_frame": 5.519480501115322,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.8249733466655016
+          ],
+          [
+            "yolo_raw_minip_detection",
+            8.016630773432553
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.762376070022583
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            13.352445434778929
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "022": {
+        "seconds": 27.360317529179156,
+        "frames": 5,
+        "commit": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
+        "seconds_per_frame": 5.472063505835831,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.6661626119166613
+          ],
+          [
+            "yolo_raw_minip_detection",
+            7.816455377265811
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7466760482639074
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            13.40964536741376
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "030": {
+        "seconds": 27.15065777208656,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 5.430131554417312,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.6631911192089319
+          ],
+          [
+            "yolo_raw_minip_detection",
+            7.934718639589846
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.6757528996095061
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            13.273715909570456
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "center": {
+        "seconds": 16.346378137357533,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 3.2692756274715067,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.675963144749403
+          ],
+          [
+            "center_raw_minip_detection",
+            2.202081617899239
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7024056809023023
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            8.24442290328443
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "rf": {
+        "seconds": 21.108338727615774,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 4.221667745523154,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.672790446318686
+          ],
+          [
+            "rfdetr_raw_minip_detection",
+            7.021338692866266
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7038554744794965
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            8.1800532406196
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "phase": {
+        "seconds": 6.412266072817147,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 1.2824532145634293,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            1.9661080334335566
+          ],
+          [
+            "yolo_raw_minip_detection",
+            1.4112547431141138
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            0.052276731468737125
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            0.5537739936262369
+          ]
+        ],
+        "projection_method": "interpolated_56",
+        "device": "cuda:0"
+      },
+      "center-phase": {
+        "seconds": 3.582924713380635,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 0.7165849426761269,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.5734306685626507
+          ],
+          [
+            "center_raw_minip_detection",
+            0.5425406014546752
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            0.056301466189324856
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            0.4001718955114484
+          ]
+        ],
+        "projection_method": "interpolated_56",
+        "device": "cuda:0"
+      },
+      "dual-022": {
+        "seconds": 23.227298523299396,
+        "frames": 5,
+        "commit": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
+        "seconds_per_frame": 4.64545970465988,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.7390472544357181
+          ],
+          [
+            "yolo_raw_minip_detection",
+            8.569295234046876
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.740112490952015
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            8.498586369678378
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "dual-phase": {
+        "seconds": 6.26456727925688,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 1.2529134558513761,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            2.034002081491053
+          ],
+          [
+            "yolo_raw_minip_detection",
+            1.3974244510754943
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            0.03739180602133274
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            0.3654764397069812
+          ]
+        ],
+        "projection_method": "interpolated_56",
+        "device": "cuda:0"
+      },
+      "dual-center": {
+        "seconds": 3.480081952176988,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 0.6960163904353976,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.6088646240532398
+          ],
+          [
+            "center_raw_minip_detection",
+            0.5370369851589203
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            0.05181661807000637
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            0.28626316972076893
+          ]
+        ],
+        "projection_method": "interpolated_56",
+        "device": "cuda:0"
+      },
+      "rihvr": {
+        "seconds": 541.7953833090141,
+        "frames": 5,
+        "seconds_per_frame": 108.35907666180283,
+        "native": [
+          {
+            "inverse_s": 23.3591522378847,
+            "segmentation_s": 86.97125890571624,
+            "cleanup_warning": true,
+            "centroid_fallback": [],
+            "tau": 0.19236026399057984,
+            "tv": 0.43281059397880467
+          },
+          {
+            "inverse_s": 23.260944444686174,
+            "segmentation_s": 82.15200733859092,
+            "cleanup_warning": true,
+            "centroid_fallback": [],
+            "tau": 0.1903063043404703,
+            "tv": 0.42818918476605816
+          },
+          {
+            "inverse_s": 23.245709976181388,
+            "segmentation_s": 85.31768591329455,
+            "cleanup_warning": true,
+            "centroid_fallback": [],
+            "tau": 0.19170639961170946,
+            "tv": 0.4313393991263463
+          },
+          {
+            "inverse_s": 22.954707889817655,
+            "segmentation_s": 80.60346590727568,
+            "cleanup_warning": true,
+            "centroid_fallback": [],
+            "tau": 0.18660875838976282,
+            "tv": 0.4198697063769663
+          },
+          {
+            "inverse_s": 23.139335732907057,
+            "segmentation_s": 90.79111496265978,
+            "cleanup_warning": true,
+            "centroid_fallback": [],
+            "tau": 0.18840489504436983,
+            "tv": 0.4239110138498321
+          }
+        ],
+        "tuning_s": 864.4978914745152,
+        "calibration": [
+          {
+            "settings": [
+              2.6,
+              2.6,
+              20
+            ],
+            "thresholds": {
+              "0.5": {
+                "inverse_s": 90.30472132284194,
+                "segmentation_s": 82.51559119299054,
+                "cleanup_warning": true,
+                "tau": 0.309051391335448,
+                "tv": 0.309051391335448,
+                "centroid_fallback": []
+              },
+              "4": {
+                "inverse_s": 90.30472132284194,
+                "segmentation_s": 50.42197383008897,
+                "cleanup_warning": true,
+                "tau": 0.309051391335448,
+                "tv": 0.309051391335448,
+                "centroid_fallback": []
+              },
+              "20": {
+                "inverse_s": 90.30472132284194,
+                "segmentation_s": 32.182749696075916,
+                "cleanup_warning": true,
+                "tau": 0.309051391335448,
+                "tv": 0.309051391335448,
+                "centroid_fallback": []
+              }
+            }
+          },
+          {
+            "settings": [
+              1.6,
+              3.6,
+              10
+            ],
+            "thresholds": {
+              "0.5": {
+                "inverse_s": 70.62221134547144,
+                "segmentation_s": 342.6874996908009,
+                "cleanup_warning": true,
+                "centroid_fallback": [
+                  1295
+                ],
+                "tau": 0.19018547159104493,
+                "tv": 0.4279173110798511
+              },
+              "4": {
+                "inverse_s": 70.62221134547144,
+                "segmentation_s": 126.71293489355594,
+                "cleanup_warning": true,
+                "centroid_fallback": [],
+                "tau": 0.19018547159104493,
+                "tv": 0.4279173110798511
+              },
+              "20": {
+                "inverse_s": 70.62221134547144,
+                "segmentation_s": 69.05020950268954,
+                "cleanup_warning": true,
+                "centroid_fallback": [],
+                "tau": 0.19018547159104493,
+                "tv": 0.4279173110798511
+              }
+            }
+          }
+        ],
+        "selected": {
+          "case": "reference",
+          "settings": [
+            1.6,
+            3.6,
+            10
+          ],
+          "threshold": 4,
+          "min_voxels": 320,
+          "truth": 140,
+          "predictions": 140,
+          "tp": 138,
+          "fp": 2,
+          "fn": 2,
+          "recall": 0.9857142857142858,
+          "precision": 0.9857142857142858,
+          "f1": 0.9857142857142858,
+          "xy_px_mae": 0.23228411402153615,
+          "xy_px_median_ae": 0.1678799176946697,
+          "xy_px_p90_ae": 0.49369484647624146,
+          "xy_px_p95_ae": 0.5930520103471837,
+          "xy_px_rmse": 0.3064806557069478,
+          "depth_um_mae": 1239.9161674332024,
+          "depth_um_median_ae": 498.0586326677294,
+          "depth_um_p90_ae": 3655.722395082633,
+          "depth_um_p95_ae": 6271.759712785118,
+          "depth_um_rmse": 2342.0929839274754,
+          "depth_um_bias": 275.53114495588113,
+          "diameter_um_mae": 5.890789487686703,
+          "diameter_um_median_ae": 5.254660023801158,
+          "diameter_um_p90_ae": 11.1273745509038,
+          "diameter_um_p95_ae": 13.319493071374685,
+          "diameter_um_rmse": 7.25030869891421,
+          "diameter_um_bias": 2.168660039257899
+        }
+      }
+    },
+    "coarse": {
+      "011": {
+        "seconds": 24.727562624961138,
+        "frames": 5,
+        "commit": "bdd7cf0d1ce57a86e7e9205b493ecd5fdc04bc50",
+        "seconds_per_frame": 4.945512524992227,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.4100107531994581
+          ],
+          [
+            "yolo_raw_minip_detection",
+            8.225769044831395
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.8886164519935846
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            10.514833688735962
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "022": {
+        "seconds": 24.343734164722264,
+        "frames": 5,
+        "commit": "62a840138f3e5f8e25fda11b6eac35cc694c9aab",
+        "seconds_per_frame": 4.868746832944453,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.3885458139702678
+          ],
+          [
+            "yolo_raw_minip_detection",
+            7.861339833587408
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.8520835703238845
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            10.495779196731746
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "030": {
+        "seconds": 24.26934095285833,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 4.853868190571665,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.37880334816873074
+          ],
+          [
+            "yolo_raw_minip_detection",
+            8.133297579362988
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7615637555718422
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            10.371610572561622
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "center": {
+        "seconds": 11.998436922207475,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 2.3996873844414948,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.37103076558560133
+          ],
+          [
+            "center_raw_minip_detection",
+            2.17431525234133
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7074874062091112
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            4.297192934900522
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "rf": {
+        "seconds": 18.597469087690115,
+        "frames": 5,
+        "commit": "742a5c9d33026f4611aa7f65562ea718ebed52b5",
+        "seconds_per_frame": 3.719493817538023,
+        "steps": [
+          [
+            "prepare_model_minip_images",
+            0.38003129698336124
+          ],
+          [
+            "rfdetr_raw_minip_detection",
+            7.057961429469287
+          ],
+          [
+            "measure_detection_roi_for_depth_input",
+            1.7230533007532358
+          ],
+          [
+            "estimate_depth_and_slice_diameter_fused",
+            5.915703549049795
+          ]
+        ],
+        "projection_method": "direct",
+        "device": "cuda:0"
+      },
+      "rihvr": {
+        "seconds": 892.4569055307657,
+        "frames": 5,
+        "seconds_per_frame": 178.49138110615314,
+        "native": [
+          {
+            "inverse_s": 7.388121725991368,
+            "segmentation_s": 177.85559363104403,
+            "cleanup_warning": true,
+            "tau": 0.2496223007512232,
+            "tv": 0.5616501766902522,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 7.544479109346867,
+            "segmentation_s": 158.07925195153803,
+            "cleanup_warning": true,
+            "tau": 0.2569453540556849,
+            "tv": 0.578127046625291,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 7.286844790913165,
+            "segmentation_s": 170.9932435238734,
+            "cleanup_warning": true,
+            "tau": 0.25128790578703414,
+            "tv": 0.5653977880208269,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 7.3790828147903085,
+            "segmentation_s": 175.53481857292354,
+            "cleanup_warning": true,
+            "tau": 0.25545612935796524,
+            "tv": 0.5747762910554217,
+            "centroid_fallback": []
+          },
+          {
+            "inverse_s": 7.2934422586113214,
+            "segmentation_s": 173.10202715173364,
+            "cleanup_warning": true,
+            "tau": 0.2500708311563978,
+            "tv": 0.562659370101895,
+            "centroid_fallback": []
+          }
+        ],
+        "tuning_s": 473.94968430511653,
+        "calibration": [
+          {
+            "settings": [
+              2.6,
+              2.6,
+              20
+            ],
+            "thresholds": {
+              "0.5": {
+                "inverse_s": 27.346510036848485,
+                "segmentation_s": 83.90277129039168,
+                "cleanup_warning": true,
+                "tau": 0.4144714666376315,
+                "tv": 0.4144714666376315,
+                "centroid_fallback": []
+              },
+              "4": {
+                "inverse_s": 27.346510036848485,
+                "segmentation_s": 29.46639765240252,
+                "cleanup_warning": true,
+                "tau": 0.4144714666376315,
+                "tv": 0.4144714666376315,
+                "centroid_fallback": []
+              },
+              "20": {
+                "inverse_s": 27.346510036848485,
+                "segmentation_s": 10.926186555996537,
+                "cleanup_warning": true,
+                "tau": 0.4144714666376315,
+                "tv": 0.4144714666376315,
+                "centroid_fallback": []
+              }
+            }
+          },
+          {
+            "settings": [
+              1.6,
+              3.6,
+              10
+            ],
+            "thresholds": {
+              "0.5": {
+                "inverse_s": 20.654653515666723,
+                "segmentation_s": 161.40215979889035,
+                "cleanup_warning": true,
+                "tau": 0.2550593640846963,
+                "tv": 0.5738835691905667,
+                "centroid_fallback": []
+              },
+              "4": {
+                "inverse_s": 20.654653515666723,
+                "segmentation_s": 105.63401612453163,
+                "cleanup_warning": true,
+                "tau": 0.2550593640846963,
+                "tv": 0.5738835691905667,
+                "centroid_fallback": []
+              },
+              "20": {
+                "inverse_s": 20.654653515666723,
+                "segmentation_s": 34.616989330388606,
+                "cleanup_warning": true,
+                "tau": 0.2550593640846963,
+                "tv": 0.5738835691905667,
+                "centroid_fallback": []
+              }
+            }
+          }
+        ],
+        "selected": {
+          "case": "coarse",
+          "settings": [
+            1.6,
+            3.6,
+            10
+          ],
+          "threshold": 0.5,
+          "min_voxels": 2560,
+          "truth": 180,
+          "predictions": 180,
+          "tp": 180,
+          "fp": 0,
+          "fn": 0,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0,
+          "xy_px_mae": 0.43437282149674905,
+          "xy_px_median_ae": 0.3666332138099907,
+          "xy_px_p90_ae": 0.9093288390499071,
+          "xy_px_p95_ae": 1.1019223291954174,
+          "xy_px_rmse": 0.5641644751006825,
+          "depth_um_mae": 7712.025065490936,
+          "depth_um_median_ae": 4634.975542759479,
+          "depth_um_p90_ae": 19581.73580040715,
+          "depth_um_p95_ae": 28127.618151856266,
+          "depth_um_rmse": 11842.532681171764,
+          "depth_um_bias": 2891.1750251837516,
+          "diameter_um_mae": 8.781627315266718,
+          "diameter_um_median_ae": 7.552299002850361,
+          "diameter_um_p90_ae": 17.52654758246773,
+          "diameter_um_p95_ae": 20.99145286923144,
+          "diameter_um_rmse": 11.03965260858141,
+          "diameter_um_bias": 6.157966247539491
+        }
+      }
+    }
+  }
+}

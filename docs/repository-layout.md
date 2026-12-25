@@ -52,6 +52,7 @@ HoloD3/
 │   ├── run_reproduced_pipeline.py
 │   ├── select_checkpoint.py
 │   └── verify_assets.py      # Full model/data/crop/holdout integrity check
+├── benchmarks/particles/     # Synthetic acquisition generator, release runners and scoring
 ├── examples/                 # Minimal detector, pipeline, and custom-transform code
 ├── tests/                    # Fast unit/contract tests plus marked CUDA integration tests
 ├── docs/                     # Acquisition, inference, Web, training, validation, model docs

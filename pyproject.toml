@@ -75,6 +75,7 @@ ignore = ["E501"]
 "scripts/*.py" = ["B007", "B009", "B023", "B905", "E402", "F401", "I001", "UP017", "UP031", "UP035", "UP037"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
     "integration: exercises packaged weights or the full hologram pipeline",

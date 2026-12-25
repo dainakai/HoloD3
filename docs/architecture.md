@@ -34,6 +34,8 @@ flowchart TD
     V --> W[particles_3d.html]
 ```
 
+The diagram shows the original focus and diameter route. The [algorithm guide](algorithms.md) also covers the phase-overlap path, which refines competing complex fields and corrects the final measurement at the rim. See the [particle benchmark](particle-benchmark.md) for a controlled comparison of both routes.
+
 ## Public package
 
 - `holod3/acquisition.py` validates acquisition schema, resolves relative paths, synchronizes image stems, and selects frames.

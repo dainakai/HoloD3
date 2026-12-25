@@ -15,6 +15,8 @@ HoloD3 detects particles in hologram minimum-intensity projections (MinIP), esti
 
 Particle measurements are independent per frame. Optional background removal uses neighbouring frames to estimate illumination. HoloD3 does not perform temporal tracking.
 
+Read [how the models turn holograms into measurements](docs/algorithms.md) and the [multi-geometry benchmark](docs/particle-benchmark.md). The benchmark compares three HoloD3 releases with the public RIHVR implementation on the same primary images. Open [the interactive report](docs/benchmarks/particles/index.html) from a local checkout to change the XY gate, compare error distributions and inspect individual particles.
+
 ## What's new in 0.3.0
 
 Choose the detector and the depth and diameter estimator independently in the CLI, Python API or Web UI. See the [release notes and benchmark limitations](docs/release-0.3.0.md).
@@ -215,6 +217,8 @@ Run individual stages after reviewing GPU device values and storage requirements
 
 ## Documentation map
 
+- [Algorithms and models](docs/algorithms.md) explains wave propagation, detection, focus ranking and diameter inference.
+- [Particle benchmark](docs/particle-benchmark.md) includes accuracy, timing, RIHVR settings and a reproducible simulation protocol.
 - [Acquisition configuration](docs/acquisitions.md): directory layout, optics, transforms, and Gabor mode.
 - [Inference](docs/inference.md): backends, fallbacks, output columns, and troubleshooting.
 - [Web UI](docs/web-ui.md): exact browser workflow and local security model.

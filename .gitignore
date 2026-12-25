@@ -10,9 +10,11 @@ __pycache__/
 .uv-cache/
 *.egg-info/
 
-# Model checkpoints are distributed from the private Hugging Face repository.
+# Production checkpoints are distributed from the private Hugging Face repository.
 # Run `uv run holod3 fetch-models --scope production` after cloning.
 *.pt
+*.pth
+*.ckpt
 
 # Generated runs and Web UI uploads
 runs/*
@@ -33,3 +35,7 @@ tmp/
 *.engine
 *.plan
 *.ts
+
+# Local phase-overlap trees and confidence models are checkpoints too.
+models/experimental/
+models/v*-SHA256SUMS

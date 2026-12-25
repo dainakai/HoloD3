@@ -56,6 +56,18 @@ uv run holod3 demo --limit 0 --run-dir runs/experimental-demo
 
 Use `--overwrite` only when intentionally replacing an existing run.
 
+### Optional MinIP detectors
+
+YOLO26-L remains the default. [HoloD3 Center](docs/center.md) uses grayscale MinIPs and the core PyTorch installation. [RF-DETR Large](docs/rfdetr.md) uses the RF-DETR extra. Both alternatives require a local particle checkpoint. With the corresponding files in place, run either demo.
+
+```bash
+UV_PROJECT_ENVIRONMENT=tmp/center-runtime uv run --frozen --no-default-groups \
+  holod3 demo --detector center --limit 1 --run-dir runs/demo-center
+uv run --frozen --extra rfdetr holod3 demo --detector rfdetr --limit 1 --run-dir runs/demo-rfdetr
+```
+
+The default uv groups install Ultralytics. The [Center guide](docs/center.md) and [RF-DETR guide](docs/rfdetr.md) show how to install either detector in a separate environment without Ultralytics. With pip, use `pip install -e .` for Center, `pip install -e '.[yolo]'` for YOLO or `pip install -e '.[rfdetr]'` for RF-DETR.
+
 ## Web UI
 
 ```bash

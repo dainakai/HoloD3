@@ -395,9 +395,10 @@ def _filtered_batches(args: argparse.Namespace, offsets: Iterable[int] | None) -
         elif "row_id" in df.columns:
             order_col = "row_id"
         else:
-            df["_input_order"] = np.arange(len(df), dtype=np.int64)
-            order_col = "_input_order"
-        yield df.sort_values(["frame", order_col]).reset_index(drop=True)
+            order_col = None
+        # Preserve file order within each frame for CSVs without detector IDs.
+        sort_cols = ["frame", order_col] if order_col else ["frame"]
+        yield df.sort_values(sort_cols, kind="stable").reset_index(drop=True)
 
 
 def _loaded_groups(
@@ -542,6 +543,10 @@ def build_depth_input(args: argparse.Namespace, *, offsets: Iterable[int] | None
                 if is_bbox_fallback and not args.bbox_fallback:
                     rejected_bbox_fallback_count += 1
                     continue
+                if args.roi_center == "detector":
+                    # Keep the learned subpixel position for the depth crop. The
+                    # contrast measurement still supplies the diameter and routing.
+                    seg_x, seg_y = float(raw["xc"]), float(raw["yc"])
                 out = {col: raw[col] for col in source_cols}
                 out["row_id"] = row_count
                 if args.assign_track_ids:
@@ -598,6 +603,7 @@ def build_depth_input(args: argparse.Namespace, *, offsets: Iterable[int] | None
         "frame_max": int(max(frames)),
         "frame_count": len(frames),
         "min_conf": float(args.min_conf),
+        "roi_center": args.roi_center,
         "bbox_fallback_enabled": bool(args.bbox_fallback),
         "bbox_fallback_rows": int(bbox_fallback_count),
         "rejected_bbox_fallback_rows": int(rejected_bbox_fallback_count),
@@ -614,7 +620,7 @@ def build_depth_input(args: argparse.Namespace, *, offsets: Iterable[int] | None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Create fused learned-depth input directly from YOLO raw detections.")
+    p = argparse.ArgumentParser(description="Create fused learned-depth input directly from raw detections.")
     p.add_argument("--raw-csv", type=Path, required=True)
     p.add_argument("--image-dir", type=Path, required=True)
     p.add_argument("--out-csv", type=Path, required=True)
@@ -624,10 +630,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--end-frame", type=int, default=None)
     p.add_argument("--pixel-pitch-um", type=float, default=10.0)
     p.add_argument(
+        "--roi-center",
+        choices=("contrast", "detector"),
+        default="contrast",
+        help="Center depth crops at the contrast-area centroid or the detected box center.",
+    )
+    p.add_argument(
         "--bbox-fallback",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Keep YOLO bbox measurements when contrast-area measurement fails. Disabling this rejects those rows.",
+        help="Keep bbox measurements when contrast-area measurement fails. Disabling this rejects those rows.",
     )
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--roifeat-output", type=Path, default=None)

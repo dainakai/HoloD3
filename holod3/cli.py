@@ -15,7 +15,7 @@ import cv2
 from holod3 import __version__
 from holod3.acquisition import GABOR_MODEL_WARNING, AcquisitionConfig
 from holod3.artifacts import fetch_model_artifacts, verify_production_artifacts
-from holod3.config import PipelineConfig, repository_root
+from holod3.config import DETECTOR_WEIGHTS, PipelineConfig, repository_root
 from holod3.datasets import fetch_dataset_bundles
 from holod3.detector import ParticleDetector
 from holod3.pipeline import HoloD3Pipeline
@@ -25,6 +25,16 @@ from holod3.visualization import ESTIMATES, write_particle_animation
 def _load_pipeline_config(value: str) -> PipelineConfig:
     candidate = Path(value).expanduser()
     return PipelineConfig.load(candidate) if candidate.is_file() else PipelineConfig.preset(value)
+
+
+def _detector_config(args: argparse.Namespace, config: PipelineConfig) -> PipelineConfig:
+    backend = args.detector or config.detection.backend
+    weights = args.detector_weights
+    if getattr(args, "yolo_weights", None) is not None:
+        if backend != "yolo":
+            raise ValueError("--yolo-weights requires YOLO. Use --detector-weights for other detectors.")
+        weights = args.yolo_weights
+    return config.with_detector(backend, weights=weights)
 
 
 def _inference_options(parser: argparse.ArgumentParser) -> None:
@@ -51,9 +61,9 @@ def _config_with_cli_overrides(
             # Existing callers may provide their own reconstruction models without a preset.
             phase_overlap = False
         config = PipelineConfig.for_acquisition(acquisition, phase_overlap=phase_overlap, fallback=fallback)
+    config = _detector_config(args, config)
     model_changes: dict[str, Any] = {}
     for argument, field in {
-        "yolo_weights": "yolo",
         "depth_primary_weights": "depth_primary",
         "depth_fallback_weights": "depth_fallback",
         "diameter_weights": "diameter",
@@ -68,6 +78,8 @@ def _config_with_cli_overrides(
         runtime_changes["device"] = args.device
     if getattr(args, "yolo_device", None) is not None:
         runtime_changes["yolo_device"] = args.yolo_device
+    elif config.detection.backend != "yolo" and args.device is not None:
+        runtime_changes["yolo_device"] = args.device
     if getattr(args, "depth_backend", None) is not None:
         runtime_changes["depth_model_backend"] = args.depth_backend
     if getattr(args, "diameter_backend", None) is not None:
@@ -97,7 +109,9 @@ def _config_with_cli_overrides(
 
 
 def command_verify(args: argparse.Namespace) -> int:
-    statuses = verify_production_artifacts(check_hash=not args.fast)
+    statuses = verify_production_artifacts(
+        detector=args.detector, phase_overlap=args.phase_overlap, check_hash=not args.fast,
+    )
     payload = [
         {
             "id": status.artifact_id,
@@ -192,13 +206,13 @@ def command_config(args: argparse.Namespace) -> int:
         raise ValueError("Pass --acquisition to resolve the phase-overlap policy.")
     else:
         config = _load_pipeline_config(args.preset or "production")
-    print(json.dumps(config.to_dict(), indent=2))
+    print(json.dumps(_detector_config(args, config).to_dict(), indent=2))
     return 0
 
 
 def command_detect(args: argparse.Namespace) -> int:
-    config = _load_pipeline_config(args.preset)
-    detector = ParticleDetector(weights=args.weights, config=config, device=args.device)
+    config = _detector_config(args, _load_pipeline_config(args.preset))
+    detector = ParticleDetector(config=config, device=args.device)
     source = Path(args.input).expanduser().resolve()
     if source.is_dir():
         frame = detector.predict_directory(source, limit=args.limit)
@@ -210,7 +224,8 @@ def command_detect(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
-                    "images": int(frame["file"].nunique()) if not frame.empty else 0,
+                    "detector": detector.backend,
+                    "images": frame.attrs["image_count"],
                     "detections": len(frame),
                     "output": str(output),
                 },
@@ -223,6 +238,7 @@ def command_detect(args: argparse.Namespace) -> int:
     detections = detector.predict(source)
     payload = {
         "image": str(source),
+        "detector": detector.backend,
         "weights": str(detector.weights),
         "count": len(detections),
         "detections": [detection.to_dict() for detection in detections],
@@ -356,7 +372,10 @@ def command_web(args: argparse.Namespace) -> int:
     from holod3.web import create_app
 
     config = None if args.preset == "auto" else _load_pipeline_config(args.preset)
-    app = create_app(config=config, run_root=args.run_root, device=args.device)
+    app = create_app(
+        config=config, run_root=args.run_root, device=args.device,
+        detector_backend=args.detector, detector_weights=args.detector_weights,
+    )
     app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
     return 0
 
@@ -369,7 +388,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"HoloD3 {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    verify = subparsers.add_parser("verify", help="Verify downloaded production model hashes.")
+    verify = subparsers.add_parser("verify", help="Verify the selected reference model hashes.")
+    verify.add_argument("--detector", choices=DETECTOR_WEIGHTS, default="yolo")
+    verify.add_argument(
+        "--phase-overlap", action="store_true", help="Check the detector and five phase-overlap reference files.",
+    )
     verify.add_argument("--fast", action="store_true", help="Check files and sizes without computing SHA-256.")
     verify.set_defaults(handler=command_verify)
 
@@ -379,9 +402,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch_models.add_argument(
         "--scope",
-        choices=["production", "reproduction", "all"],
+        choices=["production", "reconstruction", "reproduction", "all"],
         default="production",
-        help="production: four inference weights; reproduction: inference plus exact initializers; all: archive.",
+        help="Use reconstruction for depth and diameter only. Production also includes YOLO.",
     )
     fetch_models.add_argument("--repo-id", default=None, help="Override the manifest Hugging Face repository ID.")
     fetch_models.add_argument("--revision", default=None, help="Override the pinned Hugging Face revision.")
@@ -404,11 +427,10 @@ def build_parser() -> argparse.ArgumentParser:
     show_config.add_argument("--acquisition", help="Acquisition YAML to resolve the automatic inference preset.")
     show_config.set_defaults(handler=command_config)
 
-    detect = subparsers.add_parser("detect", help="Run the production YOLO checkpoint directly on MinIP images.")
+    detect = subparsers.add_parser("detect", help="Detect particles directly on MinIP images.")
     detect.add_argument("input", help="A MinIP image or a directory of MinIP images.")
-    detect.add_argument("--weights", default=None, help="Optional YOLO checkpoint path.")
     detect.add_argument("--preset", default="portable-torch")
-    detect.add_argument("--device", default=None, help="Ultralytics device such as 0 or cpu.")
+    detect.add_argument("--device", default=None, help="Detector device such as 0 or cpu.")
     detect.add_argument("--limit", type=int, default=None, help="Maximum images when input is a directory.")
     detect.add_argument("--output", default=None, help="JSON for one image or CSV for a directory.")
     detect.add_argument("--annotated-output", default=None, help="Annotated image path for single-image input.")
@@ -433,11 +455,10 @@ def build_parser() -> argparse.ArgumentParser:
     infer.add_argument("--start-index", type=int, default=None)
     infer.add_argument("--end-index", type=int, default=None)
     infer.add_argument("--device", default=None)
-    infer.add_argument("--yolo-device", default=None)
+    infer.add_argument("--detector-device", "--yolo-device", dest="yolo_device")
     infer.add_argument("--depth-backend", choices=["tensorrt", "torch"], default=None)
     infer.add_argument("--diameter-backend", choices=["tensorrt", "torch"], default=None)
     infer.add_argument("--strict-backend", action=argparse.BooleanOptionalAction, default=None)
-    infer.add_argument("--yolo-weights", default=None)
     infer.add_argument("--depth-primary-weights", default=None)
     infer.add_argument("--depth-fallback-weights", default=None)
     infer.add_argument("--diameter-weights", default=None)
@@ -460,11 +481,10 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--fuse-ifft-normalization", action=argparse.BooleanOptionalAction, default=None)
     demo.add_argument("--limit", type=int, default=0, help="Maximum demo frames; 0 uses all included frames.")
     demo.add_argument("--device", default=None)
-    demo.add_argument("--yolo-device", default=None)
+    demo.add_argument("--detector-device", "--yolo-device", dest="yolo_device")
     demo.add_argument("--depth-backend", choices=["tensorrt", "torch"], default=None)
     demo.add_argument("--diameter-backend", choices=["tensorrt", "torch"], default=None)
     demo.add_argument("--strict-backend", action=argparse.BooleanOptionalAction, default=None)
-    demo.add_argument("--yolo-weights", default=None)
     demo.add_argument("--depth-primary-weights", default=None)
     demo.add_argument("--depth-fallback-weights", default=None)
     demo.add_argument("--diameter-weights", default=None)
@@ -523,6 +543,14 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--run-root", default="runs/web")
     web.add_argument("--debug", action="store_true")
     web.set_defaults(handler=command_web)
+
+    for command in (detect, infer, demo, show_config, web):
+        command.add_argument("--detector", choices=DETECTOR_WEIGHTS, help="Override the preset's MinIP detector.")
+        group = command.add_mutually_exclusive_group()
+        aliases = ["--weights"] if command is detect else []
+        group.add_argument("--detector-weights", *aliases, help="Trusted checkpoint for the selected detector.")
+        if command in (infer, demo):
+            group.add_argument("--yolo-weights", help="Legacy YOLO checkpoint override.")
     return parser
 
 

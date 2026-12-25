@@ -16,7 +16,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
 
 from holod3.acquisition import GABOR_MODEL_WARNING, AcquisitionConfig
-from holod3.config import PipelineConfig, repository_root, resolve_asset_path
+from holod3.config import DETECTOR_WEIGHTS, PipelineConfig, repository_root, resolve_asset_path
 from holod3.detector import ParticleDetector
 from holod3.pipeline import HoloD3Pipeline
 
@@ -84,9 +84,12 @@ def create_app(
     pipeline: HoloD3Pipeline | None = None,
     run_root: str | Path = "runs/web",
     device: str | None = None,
+    detector_backend: str | None = None,
+    detector_weights: str | None = None,
 ) -> Flask:
     automatic = config is None and pipeline is None
     selected = config or PipelineConfig.preset("portable-torch")
+    selected = selected.with_detector(detector_backend or selected.detection.backend, weights=detector_weights)
     if device is not None:
         selected = selected.with_runtime(device=device, yolo_device=device)
     preset = "auto" if automatic else selected.preset_name
@@ -94,6 +97,7 @@ def create_app(
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
     app.config["JSON_SORT_KEYS"] = False
     app.extensions["holod3_detector"] = detector or ParticleDetector(config=selected)
+    detectors = {selected.detection.backend: app.extensions["holod3_detector"]}
     app.extensions["holod3_pipeline"] = pipeline or HoloD3Pipeline(selected)
     app.extensions["holod3_pipeline_injected"] = pipeline is not None
     app.extensions["holod3_jobs"] = JobStore()
@@ -120,7 +124,9 @@ def create_app(
             sample_acquisition=str(sample_acquisition),
             sample_image=str(sample_image),
             fallback=asdict(selected.fallbacks),
-            models=asdict(selected.models),
+            models={**DETECTOR_WEIGHTS, **selected.models.paths()},
+            backend=selected.detection.backend,
+            selectable=detector is None and pipeline is None,
         )
 
     @app.get("/api/health")
@@ -129,6 +135,10 @@ def create_app(
 
     @app.post("/api/detect")
     def detect_route() -> Any:
+        payload = request.get_json(silent=True) or request.form
+        backend = str(payload.get("detector", selected.detection.backend))
+        if backend not in DETECTOR_WEIGHTS or (detector is not None and backend not in detectors):
+            return jsonify({"error": "Unknown or unavailable particle detector."}), 400
         image: np.ndarray | None = None
         name = "uploaded image"
         if "image" in request.files:
@@ -137,7 +147,6 @@ def create_app(
             image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
             name = upload.filename or name
         else:
-            payload = request.get_json(silent=True) or request.form
             image_path = str(payload.get("image_path", "")).strip()
             if image_path:
                 name = image_path
@@ -146,7 +155,9 @@ def create_app(
             return jsonify({"error": "Provide an image upload or image_path."}), 400
         if int(image.shape[0]) * int(image.shape[1]) > MAX_DECODED_IMAGE_PIXELS:
             return jsonify({"error": "Decoded image exceeds the 16,777,216-pixel safety limit."}), 413
-        detector_instance: ParticleDetector = app.extensions["holod3_detector"]
+        if backend not in detectors:
+            detectors[backend] = ParticleDetector(config=selected.with_detector(backend))
+        detector_instance = detectors[backend]
         detections = detector_instance.predict(image)
         annotated = detector_instance.annotate(image, detections)
         encoded_ok, encoded = cv2.imencode(".png", annotated)
@@ -155,6 +166,7 @@ def create_app(
         return jsonify(
             {
                 "image": name,
+                "detector": backend,
                 "count": len(detections),
                 "detections": [item.to_dict() for item in detections],
                 "annotated_png_base64": base64.b64encode(encoded.tobytes()).decode("ascii"),
@@ -181,10 +193,13 @@ def create_app(
             return jsonify({"error": "limit must be an integer; use 0 for all frames."}), 400
         if limit < 0:
             return jsonify({"error": "limit must be zero or greater."}), 400
+        backend = str(payload.get("detector", selected.detection.backend))
+        if backend not in DETECTOR_WEIGHTS:
+            return jsonify({"error": "Unknown particle detector."}), 400
         model_overrides = {
             field: str(payload.get(form_name, "")).strip()
             for form_name, field in {
-                "yolo_weights": "yolo",
+                f"{backend}_weights": backend,
                 "depth_primary_weights": "depth_primary",
                 "depth_fallback_weights": "depth_fallback",
                 "diameter_weights": "diameter",
@@ -199,7 +214,7 @@ def create_app(
             return jsonify({"error": "Select auto, on or off. A pinned pipeline only accepts auto."}), 400
         if automatic:
             phase_overlap = options[choice]
-            if phase_overlap is None and model_overrides.keys() - {"yolo"}:
+            if phase_overlap is None and model_overrides.keys() - {backend}:
                 phase_overlap = False
             try:
                 acq = AcquisitionConfig.load(acquisition)
@@ -212,6 +227,7 @@ def create_app(
                 return jsonify({"error": str(error)}), 400
             if acq.mode == "single_gabor":
                 domain_warning = GABOR_MODEL_WARNING
+        job_config = job_config.with_detector(backend, weights=selected.models.paths().get(backend))
         fallbacks = job_config.fallbacks
         job_config = job_config.with_fallbacks(
             minip_bbox=_bool(payload.get("bbox_fallback"), fallbacks.minip_bbox),
@@ -261,6 +277,7 @@ def create_app(
                     message="Pipeline completed.",
                     result={
                         "preset": job_config.preset_name,
+                        "detector": backend,
                         "model_domain_warning": domain_warning,
                         "particles_csv": _display_path(result.particles_csv),
                         "summary_json": _display_path(result.summary_json),

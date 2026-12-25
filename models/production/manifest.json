@@ -50,6 +50,30 @@
       "selection": "Epoch 52"
     }
   ],
+  "optional_detectors": {
+    "rfdetr": {
+      "id": "detector",
+      "role": "Optional MinIP particle detector",
+      "path": "models/optional/rfdetr-large.pth",
+      "bytes": 130603483,
+      "sha256": "c6515b0931623e5886f5af5414c9934d97c6afe90e0502887dc4f755afb435d3",
+      "framework": "RF-DETR Large",
+      "framework_version": "1.8.3",
+      "distribution": "local only",
+      "selection": "Single-class, 600-query particle checkpoint, regular weights after hard-negative fine-tuning"
+    },
+    "center": {
+      "id": "detector",
+      "role": "Optional MinIP particle detector",
+      "path": "models/optional/center.pt",
+      "bytes": 8375497,
+      "sha256": "77d57589d5490ed41a1f5199e6f28264eb0e22b6a807540612c3216cf24f4774",
+      "framework": "PyTorch HoloD3 Center",
+      "distribution": "local only",
+      "training_data": "detector-mixed and additional HoloD3 simulations",
+      "selection": "center35 EMA step 18000, two image shifts, paired patch refinement"
+    }
+  },
   "training_initializers": [
     {
       "id": "detector-architecture",
@@ -101,6 +125,38 @@
       "id": "evaluation-benchmark",
       "path": "data/downloaded/evaluation-benchmark/acquisition.yaml",
       "sha256": "d330270252c0d55313571d56d96ce2484bb2aaf542a584491e565701c2a996c3"
+    }
+  ],
+  "phase_overlap": [
+    {
+      "id": "depth-primary",
+      "path": "models/experimental/phase-overlap/complex-mixed16.pt",
+      "bytes": 1104825,
+      "sha256": "39e7a0f86dd7169e853f7d8205539067b0375d9e5799b5d2f0fad1bf64ddb7d8"
+    },
+    {
+      "id": "diameter",
+      "path": "models/experimental/phase-overlap/area-phase.pt",
+      "bytes": 472501,
+      "sha256": "fa0f2e8ba6420a98e696243bcdeb30fea143114251da72e1806e3840119ad739"
+    },
+    {
+      "id": "axial-correction",
+      "path": "models/experimental/phase-overlap/axial-mixed16.pt",
+      "bytes": 830706,
+      "sha256": "d1dac553dae1371a4f8bef0f332895918cacee8cd96bf144894751564b807c4d"
+    },
+    {
+      "id": "focus-comparison",
+      "path": "models/experimental/phase-overlap/pair-overlap.json",
+      "bytes": 566479,
+      "sha256": "ede3819f79f379b17f9f1136640846d6fbcf1788a1f64169180efe34d9030e7b"
+    },
+    {
+      "id": "rim-correction",
+      "path": "models/experimental/phase-overlap/rim-large.pt",
+      "bytes": 474697,
+      "sha256": "e010179fd68157b463b0a86198a920cff66a21d7cb743df4815ee5ce698cc362"
     }
   ]
 }

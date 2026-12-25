@@ -202,3 +202,50 @@ def test_full_pipeline_accepts_model_paths_and_serves_only_job_files(
     csv_response = client.get(state["result"]["downloads"]["particles_csv"])  # type: ignore[index]
     assert csv_response.status_code == 200
     assert client.get(f"/api/jobs/{state['job_id']}/files/not-allowed").status_code == 404
+
+
+def test_web_pipeline_uses_selected_detector(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holod3.web.HoloD3Pipeline", FakePipeline)
+    client = create_app(run_root=tmp_path).test_client()
+    response = client.post(
+        "/api/pipeline",
+        json={
+            "acquisition": "data/demo/experimental/acquisition.yaml",
+            "detector": "rfdetr",
+            "rfdetr_weights": "custom/particle.pth",
+        },
+    )
+    assert response.status_code == 202
+    assert wait_for_job(client, response.get_json()["job_id"])["status"] == "complete"
+    config = FakePipeline.configs[-1]
+    assert config.models.rfdetr == "custom/particle.pth"
+    assert config.detection.backend == "rfdetr"
+    assert "yolo" not in config.required_model_fields()
+
+
+def test_web_startup_detector_and_job_overrides_keep_automatic_depth(tmp_path, monkeypatch):
+    monkeypatch.setattr("holod3.web.HoloD3Pipeline", FakePipeline)
+    # Force availability independently of any locally installed reference models.
+    def resolve(acq, *, phase_overlap, fallback):
+        assert phase_overlap is None and acq.mode == "dual_phase_retrieval"
+        return PipelineConfig.preset("phase-overlap-i56")
+
+    monkeypatch.setattr(PipelineConfig, "for_acquisition", staticmethod(resolve))
+    client = create_app(
+        run_root=tmp_path, detector_backend="center", detector_weights="custom/center.pt",
+    ).test_client()
+    html = client.get("/").get_data(as_text=True)
+    assert 'name="phase_overlap"' in html and 'value="center" selected' in html
+    for overrides, backend, path in [
+        ({}, "center", "custom/center.pt"),
+        ({"detector": "rfdetr", "rfdetr_weights": "custom/rf.pth"}, "rfdetr", "custom/rf.pth"),
+    ]:
+        response = client.post("/api/pipeline", json={
+            "acquisition": "data/demo/experimental/acquisition.yaml", **overrides,
+        })
+        assert response.status_code == 202
+        state = wait_for_job(client, response.get_json()["job_id"])
+        assert state["result"]["detector"] == backend
+        assert state["result"]["preset"] == "phase-overlap-i56"
+        config = FakePipeline.configs[-1]
+        assert config.models.paths()[backend] == path and not config.fallbacks.depth_router

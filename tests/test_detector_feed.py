@@ -47,7 +47,8 @@ def test_detector_batches_preserve_pixels_ids_and_offsets(raw, tmp_path, monkeyp
     seen = []
     original = raw.load_and_prepare_image
 
-    def read(item, contrast_in_max, *, broadcast_size):
+    def read(item, contrast_in_max, *, broadcast_size, single_channel):
+        assert not single_channel
         if item[0] == 2:
             prepared.set()
             if fail:
@@ -75,7 +76,7 @@ def test_detector_batches_preserve_pixels_ids_and_offsets(raw, tmp_path, monkeyp
             results.append(SimpleNamespace(boxes=type("Boxes", (), {"__len__": lambda self: 1, **vars(boxes)})()))
         return results
 
-    monkeypatch.setattr(raw, "YOLO", lambda path: SimpleNamespace(predict=predict))
+    monkeypatch.setattr(sys.modules["ultralytics"], "YOLO", lambda path: SimpleNamespace(predict=predict))
     monkeypatch.setattr(raw, "load_and_prepare_image", read)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     output = tmp_path / "raw.csv"
@@ -85,7 +86,9 @@ def test_detector_batches_preserve_pixels_ids_and_offsets(raw, tmp_path, monkeyp
         assert len(output.read_bytes()) == offset
         offsets.append(offset)
 
-    args = ["--image-dir", str(folder), "--out-csv", str(output), "--device", "cpu",
+    weights = tmp_path / "detector.pt"
+    weights.touch()
+    args = ["--weights", str(weights), "--image-dir", str(folder), "--out-csv", str(output), "--device", "cpu",
             "--image-load-workers", str(workers), "--batch-size", "2"]
     if fail:
         with pytest.raises(RuntimeError, match="bad next batch"):

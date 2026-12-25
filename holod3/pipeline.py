@@ -60,7 +60,10 @@ class HoloD3Pipeline:
         return self.config
 
     def verify(self, *, check_hash: bool = True) -> None:
-        statuses = verify_production_artifacts(root=self.root, check_hash=check_hash)
+        statuses = verify_production_artifacts(
+            root=self.root, detector=self.config.detection.backend, check_hash=check_hash,
+            phase_overlap=self._phase_overlap is True or self.config.reconstruction.rim_correction is not None,
+        )
         failures = [status for status in statuses if not status.ok]
         if failures:
             details = "\n".join(
@@ -91,26 +94,30 @@ class HoloD3Pipeline:
     def verify_configured_artifacts(self, *, check_hash: bool = True) -> None:
         """Verify only packaged checkpoints that the current config still uses."""
 
-        role_to_config = {
-            "detector": "yolo",
-            "depth-primary": "depth_primary",
-            "depth-fallback": "depth_fallback",
-            "diameter": "diameter",
-        }
-        configured = self.config.model_paths(self.root)
-        required_fields = self.config.required_model_fields()
-        manifest = load_production_manifest(self.root / "models" / "production" / "manifest.json")
+        paths = self.config.model_paths(self.root)
+        configured = {paths[key] for key in self.config.required_model_fields()}
+        recon = self.config.reconstruction
+        phase_overlap = recon.rim_correction is not None
+        if phase_overlap:
+            configured.update(
+                resolve_asset_path(path, self.root)
+                for path in (recon.axial_correction, recon.focus_comparison, recon.rim_correction) if path
+            )
+        manifest = load_production_manifest(
+            self.root / "models" / "production" / "manifest.json",
+            detector=self.config.detection.backend, phase_overlap=phase_overlap,
+        )
         artifact_ids = [
             str(artifact["id"])
             for artifact in manifest["artifacts"]
-            if role_to_config[str(artifact["id"])] in required_fields
-            and configured[role_to_config[str(artifact["id"])]]
-            == resolve_asset_path(str(artifact["path"]), self.root)
+            if resolve_asset_path(str(artifact["path"]), self.root) in configured
         ]
         if not artifact_ids:
             return
         statuses = verify_production_artifacts(
             root=self.root,
+            detector=self.config.detection.backend,
+            phase_overlap=phase_overlap,
             artifact_ids=artifact_ids,
             check_hash=check_hash,
         )
@@ -169,7 +176,8 @@ class HoloD3Pipeline:
         reconstruction = config.reconstruction
         fallbacks = config.fallbacks
         runtime = config.runtime
-        device, yolo_device = self.resolve_runtime_devices(runtime)
+        device, detector_device = self.resolve_runtime_devices(runtime)
+        prefix = "yolo" if detection.backend == "yolo" else "detector"
         command = [
             sys.executable,
             str(self.root / "src" / "pipeline" / "run_pipeline_fused.py"),
@@ -181,10 +189,12 @@ class HoloD3Pipeline:
             str(limit),
             "--device",
             device,
-            "--yolo-device",
-            yolo_device,
-            "--yolo-weights",
-            str(models["yolo"]),
+            "--detector",
+            detection.backend,
+            f"--{prefix}-device",
+            detector_device,
+            f"--{prefix}-weights",
+            str(models[detection.backend]),
             "--depth-checkpoint",
             str(models["depth_primary"]),
             "--depth-fallback-checkpoint",
@@ -199,11 +209,11 @@ class HoloD3Pipeline:
             str(detection.max_detections),
             "--contrast-in-max",
             str(detection.contrast_input_max),
-            "--yolo-imgsz",
+            f"--{prefix}-imgsz",
             str(detection.image_size),
-            "--yolo-batch-size",
+            f"--{prefix}-batch-size",
             str(detection.batch_size),
-            "--yolo-image-load-workers",
+            f"--{prefix}-image-load-workers",
             str(detection.image_load_workers),
             "--depth-model-backend",
             runtime.depth_model_backend,

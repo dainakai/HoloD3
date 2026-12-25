@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shlex
 import shutil
@@ -120,6 +121,32 @@ def test_phase_overlap_auto_fallback_and_explicit_failure(phase_acquisitions, tm
         HoloD3Pipeline(phase_overlap=True).build_command(acquisition=single, run_dir=tmp_path / "run")
 
 
+def test_phase_reference_checks_detector_and_all_corrections(phase_acquisitions, tmp_path, capsys):
+    dual, _ = phase_acquisitions
+    manifest_path = Path("models/production/manifest.json")
+    manifest = json.loads((Path(__file__).resolve().parents[1] / manifest_path).read_text())
+    selected = [manifest["optional_detectors"]["center"], *manifest["phase_overlap"]]
+    assert len(selected) == 6
+    for item in selected:
+        file = tmp_path / item["path"]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"ok")
+        item.update(bytes=2, sha256=hashlib.sha256(b"ok").hexdigest())
+    (tmp_path / manifest_path).write_text(json.dumps(manifest))
+    config = PipelineConfig.for_acquisition(dual).with_detector("center")
+    pipeline = HoloD3Pipeline(config)
+    pipeline.verify_configured_artifacts()
+    args = ["verify", "--detector", "center", "--phase-overlap"]
+    assert main(args) == 0
+    assert {item["id"] for item in json.loads(capsys.readouterr().out)["artifacts"]} == {
+        "detector", "depth-primary", "diameter", "axial-correction", "focus-comparison", "rim-correction",
+    }
+    (tmp_path / config.reconstruction.focus_comparison).write_bytes(b"no")
+    assert main(args) == 1
+    with pytest.raises(RuntimeError, match="focus-comparison"):
+        pipeline.verify_configured_artifacts()
+
+
 def test_phase_overlap_cli_selects_one_consistent_model_family(phase_acquisitions, tmp_path, capsys):
     dual, single = phase_acquisitions
     assert main(["config", "--acquisition", str(dual.source_path)]) == 0
@@ -141,6 +168,28 @@ def test_phase_overlap_cli_selects_one_consistent_model_family(phase_acquisition
             assert command[command.index("--depth-scorer") + 1] == "complex"
             assert command[command.index("--minip-interpolation-taps") + 1] == "56"
             assert "--interpolate-minip" in command
+
+
+@pytest.mark.parametrize(("backend", "iou"), [("center", "1.0"), ("rfdetr", "0.5")])
+def test_detector_selection_preserves_phase_overlap(phase_acquisitions, tmp_path, capsys, backend, iou):
+    dual, single = phase_acquisitions
+    checkpoint = tmp_path / "particles.pt"
+    checkpoint.touch()
+    common = ["--detector", backend, "--detector-weights", str(checkpoint)]
+    for acquisition, options in [(dual, []), (single, ["--phase-overlap"])]:
+        config_args = ["--acquisition", str(acquisition.source_path), *options, *common]
+        assert main(["config", *config_args]) == 0
+        resolved = json.loads(capsys.readouterr().out)
+        assert resolved["preset_name"] == "phase-overlap-i56"
+        assert resolved["detection"]["backend"] == backend
+        assert resolved["models"][backend] == str(checkpoint)
+        assert main(["infer", *config_args, "--dry-run", "--run-dir", str(tmp_path / "out")]) == 0
+        command = shlex.split(capsys.readouterr().out)
+        assert "--rim-correction" in command and "--no-depth-router" in command
+        assert "--yolo-weights" not in command
+        assert command[command.index("--detector-weights") + 1] == str(checkpoint)
+        assert command[command.index("--iou") + 1] == iou
+        assert command[command.index("--contrast-in-max") + 1] == "255"
 
 
 def test_build_command_wires_acquisition_models_and_fallbacks(
@@ -318,8 +367,10 @@ def test_shareable_provenance_hashes_models_and_clears_deleted_intermediate_path
     assert payload["depth_output"] is None and not payload["intermediate_csv_retained"]
 
 
-@pytest.mark.parametrize("reuse", [False, True])
-def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, monkeypatch: object, reuse: bool) -> None:
+@pytest.mark.parametrize("backend,reuse", [("yolo", False), ("yolo", True), ("rfdetr", False), ("center", True)])
+def test_pipeline_passes_corrected_acquisition_to_depth_stage(
+    tmp_path: Path, monkeypatch: object, backend: str, reuse: bool
+) -> None:
     acquisition_path = make_gabor_acquisition(tmp_path)
     assert cv2.imwrite(str(tmp_path / "holograms/second.png"), np.full((8, 8), 120, dtype=np.uint8))
     mapping = yaml.safe_load(acquisition_path.read_text(encoding="utf-8"))
@@ -336,12 +387,16 @@ def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, mo
         def path_arg(flag: str) -> Path:
             return Path(command[command.index(flag) + 1])
 
-        if name == "yolo_raw_minip_detection":
+        if name == f"{backend}_raw_minip_detection":
             assert sorted(path.name for path in path_arg("--image-dir").glob("*.png")) == ["second.png"]
             pd.DataFrame([{"file": "second.png"}]).to_csv(path_arg("--out-csv"), index=False)
             pd.DataFrame([{"frame": 0}]).to_csv(path_arg("--frame-stats-csv"), index=False)
             path_arg("--summary-json").write_text("{}", encoding="utf-8")
         elif name == "measure_detection_roi_for_depth_input":
+            if backend == "center":
+                assert command[command.index("--roi-center") + 1] == "detector"
+            else:
+                assert "--roi-center" not in command
             pd.DataFrame([{"file": "second.png"}]).to_csv(path_arg("--out-csv"), index=False)
             path_arg("--summary-json").write_text("{}", encoding="utf-8")
         elif name == "estimate_depth_and_slice_diameter_fused":
@@ -368,6 +423,7 @@ def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, mo
     config = config_with_tiny_weights(tmp_path).with_runtime(
         reuse_depth_crops=reuse, depth_input_reuse=reuse, fuse_ifft_normalization=reuse, keep_intermediate_csv=reuse,
     )
+    config = config.with_detector(backend, weights=config.models.yolo)
     command = HoloD3Pipeline(config).build_command(
         acquisition=acquisition_path, run_dir=run_dir, limit=1, start_index=1,
     )
@@ -375,6 +431,7 @@ def test_pipeline_passes_corrected_acquisition_to_depth_stage(tmp_path: Path, mo
     monkeypatch.setattr(run_pipeline_fused, "run_step", fake_step)  # type: ignore[attr-defined]
     run_pipeline_fused.main()
     summary = json.loads((run_dir / "pipeline_summary.json").read_text())
+    assert summary["minip_roi_center"] == ("detector" if backend == "center" else "contrast")
     assert summary["background_removal"]["source_frames"] == 2
     assert summary["performance_options"]["depth_cuda_graphs"] is False
     for name in ("reuse_depth_crops", "depth_input_reuse", "fuse_ifft_normalization"):
@@ -466,7 +523,8 @@ def test_optional_inline_stages_and_cuda_forwarding(
             if flag in args:
                 Path(args[args.index(flag) + 1]).write_text("{}", encoding="utf-8")
 
-    def fake_overlap(detector_cmd, roi_cmd, steps):
+    def fake_overlap(detector_cmd, roi_cmd, steps, *, backend):
+        assert backend == "yolo"
         assert expected and requested and device.startswith("cuda:")
         fake_step("yolo_raw_minip_detection", detector_cmd, steps, inline=True)
         fake_step("measure_detection_roi_for_depth_input", roi_cmd, steps, inline=True)

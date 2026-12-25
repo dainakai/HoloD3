@@ -16,11 +16,13 @@ The UI has no user accounts, authentication, or path sandbox. It can read paths 
 
 The server accepts at most one queued/running full-pipeline job and rejects decoded detector images above 16,777,216 pixels. These resource guards are not an authentication boundary.
 
+The **Particle detector** selector applies to both workflows. The default is YOLO26-L. [HoloD3 Center](center.md) uses the core installation and a local particle checkpoint. Start with `holod3 web --detector center` to select it on page load. For [RF-DETR Large](rfdetr.md), install its extra, supply its checkpoint and use `holod3 web --detector rfdetr`. Only the selected detector needs to be installed for each request.
+
 ## Detector-only workflow
 
 1. In **MinIP particle detection**, either select an image upload or enter a local image path.
 2. If both are supplied, the upload is used.
-3. Select **Run YOLO detection**.
+3. Select **Run detection**.
 4. Wait for the status to report a detection count.
 5. Inspect the annotated image and detection JSON shown below the form.
 
@@ -54,7 +56,7 @@ Enter the resulting YAML path in **Acquisition YAML**. The YAML supplies image d
 
 Under **Auto**, leave depth and diameter fields empty to use the selected preset. A custom depth or diameter path selects the original pipeline. A detector override alone keeps automatic selection.
 
-Expand **Model checkpoint paths** and enter server-visible paths for any or all of:
+Detector-only inference uses the checkpoint configured at server startup for the selected detector. To set a custom checkpoint, use `holod3 web --detector center --detector-weights path/to/center.pt` or `holod3 web --detector rfdetr --detector-weights path/to/particles.pth`. The full pipeline accepts overrides under **Model checkpoint paths** for these roles.
 
 - detector;
 - primary depth scorer;
@@ -69,7 +71,7 @@ Use a validated `single_gabor` acquisition YAML in the same full-pipeline form. 
 
 ## Failure diagnosis
 
-- **Missing checkpoint:** authenticate and run `holod3 fetch-models`, or correct the expanded checkpoint path fields.
+- **Missing checkpoint** — Use `holod3 fetch-models` for the production weights or `holod3 fetch-models --scope reconstruction` for just the depth and diameter weights. Supply the Center or RF-DETR checkpoint locally.
 - **Acquisition schema/path error:** run `holod3 validate-acquisition` in a terminal for a focused diagnostic.
 - **Existing output directory:** choose a new directory. Web jobs never overwrite prior results.
 - **Backend error:** restart with `--preset portable-torch`; use `production` only with a compatible CUDA/TensorRT environment.

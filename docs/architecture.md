@@ -18,8 +18,8 @@ flowchart TD
     G --> J[minimum-intensity projection]
     I --> K[model-ready MinIP]
     J --> K
-    K --> L[YOLO detector]
-    L --> M[contrast-area centre and conditioning diameter]
+    K --> L[YOLO26-L, HoloD3 Center or RF-DETR Large]
+    L --> M[depth crop center and conditioning diameter]
     M --> N[primary depth score over selected slices]
     N --> O{small fallback route?}
     O -->|yes| P[fallback depth score]
@@ -43,7 +43,7 @@ flowchart TD
 - `holod3/minip_interpolation.py` plans the optional 32-tap complex-field approximation and checks its spectral response. `src/common/cuda_minip_interpolation.py` retains a ring of measured planes on the GPU. Only MinIP preparation uses this buffer.
 - `holod3/config.py` validates inference model/runtime/fallback policy.
 - `holod3/pipeline.py` exposes the Python facade and invokes the executable core.
-- `holod3/detector.py` exposes detector-only inference.
+- `holod3/detector.py` shares MinIP preprocessing and batch inference between the direct API and the pipeline. `holod3/center_backend.py` decodes peaks and refines boxes, with shifted-view merging in `holod3/center_shift.py`. `holod3/rfdetr_backend.py` loads the RF-DETR particle checkpoint and removes duplicate queries.
 - `holod3/visualization.py` builds self-contained Plotly animations.
 - `holod3/datasets.py` installs private dataset bundles safely and atomically.
 - `holod3/web.py` provides the trusted-local asynchronous Web workflow.
@@ -51,6 +51,8 @@ flowchart TD
 ## Executable core
 
 `src/pipeline/run_pipeline_fused.py` is the only complete pipeline entry point. It optionally corrects temporal backgrounds, prepares MinIP inputs, runs detector and ROI measurement stages, and invokes the fused depth/diameter core. The original presets use direct MinIP reconstruction. The [approximation requested by phase-overlap-i56](inference.md#approximate-minip-for-both-camera-modes) can change detector outputs. Background estimation uses the complete acquisition while later stages process the selected frames. `src/preprocessing/` contains the two-pass numerical correction and optional CUDA median kernels.
+
+The ROI stage uses the predicted center for [HoloD3 Center](center.md) and the contrast centroid when available for YOLO26-L and [RF-DETR](rfdetr.md). All three use the contrast-area measurement for the conditioning diameter when available.
 
 `src/detection/depth_and_slice_fused.py` groups rows by frame, loads transformed raw holograms, creates a mode-specific wavefront, propagates through configured slices, crops particle regions, evaluates depth scores, selects a slice, and evaluates diameter without materializing a full 3D volume on disk.
 
@@ -73,7 +75,7 @@ The position is `slice` in the original presets. [Local refinement](refinement.m
 
 ## Model roles
 
-The four model roles have semantic aliases rather than training-run filenames:
+The four model roles use the following default filenames. The [model directory](../models/README.md) lists the optional detector paths.
 
 - `detector.pt`
 - `depth-primary.pt`

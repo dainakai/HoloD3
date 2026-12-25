@@ -17,15 +17,17 @@ The private model manifest pins one immutable Hugging Face revision. HoloD3 veri
 
 ## Detector
 
-The detector is an Ultralytics YOLO26l checkpoint trained on MinIP particle boxes. Its final fine-tuning schedule combines experimental and synthetic projections with an explicit 4:1 experimental repeat ratio and uses experimental-only validation.
+The default detector is an Ultralytics YOLO26l checkpoint trained on MinIP particle boxes. Its final fine-tuning schedule combines experimental and synthetic projections with an explicit 4:1 experimental repeat ratio and uses experimental-only validation.
 
-Recorded validation at packaging:
+Two optional detectors use locally supplied particle checkpoints. [HoloD3 Center](center.md) learns particle centers and box dimensions from grayscale MinIPs. Its guide compares the three detectors on the same images and describes how the choice affects 3D measurements. The [RF-DETR Large guide](rfdetr.md) covers the input mapping, query cap and particle-size limitations.
+
+The following measurements were recorded for YOLO26l at packaging. Use the [controlled comparison](center.md#measurements-and-limits) for results with the current inference presets and shared evaluation procedure.
 
 - experimental validation mAP50: `0.96779`;
 - experimental validation mAP50–95: `0.56034`; and
 - fixed same-simulator blind benchmark F1: `0.7540`.
 
-The detector expects grayscale MinIP values clipped from `[0, 75]` and scaled to `[0, 255]`, confidence threshold `0.10`, NMS IoU `0.15`, and at most 600 detections in the full pipeline.
+The YOLO26l preset uses grayscale MinIP values clipped from `[0, 75]` and scaled to `[0, 255]`, confidence threshold `0.10`, NMS IoU `0.15`, and at most 600 detections in the full pipeline.
 
 ## Depth scorers
 

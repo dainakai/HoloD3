@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from holod3.artifacts import sha256_file
+from holod3.config import DETECTOR_WEIGHTS
 
 if TYPE_CHECKING:
     from holod3.reconstruction import WavefrontCache
@@ -104,7 +105,7 @@ def display_command(command: list[str]) -> list[str]:
 
 
 _INLINE_MODULES = {
-    "yolo_raw_minip_detection": "raw_detect_best",
+    **{f"{backend}_raw_minip_detection": "raw_detect_best" for backend in DETECTOR_WEIGHTS},
     "measure_detection_roi_for_depth_input": "raw_detections_depth_input",
     "estimate_depth_and_slice_diameter_fused": "depth_and_slice_fused",
 }
@@ -118,9 +119,10 @@ def _inline_module(name: str, command: list[str]):
 
 
 def run_overlapped_detection(
-    detector: list[str], roi: list[str], steps: list[dict[str, object]]
+    detector: list[str], roi: list[str], steps: list[dict[str, object]], *, backend: str = "yolo",
 ) -> None:
     """Charge concurrent work to detection and only the additional wall time to ROI."""
+    detector_step = f"{backend}_raw_minip_detection"
     name = "measure_detection_roi_for_depth_input"
     shown = display_command(roi)
     started = time.perf_counter()
@@ -128,13 +130,13 @@ def run_overlapped_detection(
     print(json.dumps({"event": "step_start", "step": name, "command": shown}), flush=True)
 
     def detect(publish: Callable[[int], None]) -> None:
-        run_step("yolo_raw_minip_detection", detector, steps, inline=True, on_batch=publish)
+        run_step(detector_step, detector, steps, inline=True, on_batch=publish)
 
     module.overlap_detection(detect, roi[2:])
     elapsed = time.perf_counter() - started - float(steps[-1]["elapsed_sec"])
     steps.append({
         "step": name, "elapsed_sec": elapsed, "command": shown, "inline": True,
-        "overlapped_with": "yolo_raw_minip_detection",
+        "overlapped_with": detector_step,
     })
     print(json.dumps({"event": "step_done", "step": name, "elapsed_sec": round(elapsed, 3)}), flush=True)
 
@@ -144,7 +146,7 @@ def run_step(
     inline: bool = False, wavefront_cache: WavefrontCache | None = None,
     on_batch: Callable[[int], None] | None = None,
 ) -> None:
-    if on_batch is not None and (not inline or name != "yolo_raw_minip_detection"):
+    if on_batch is not None and (not inline or _INLINE_MODULES.get(name) != "raw_detect_best"):
         raise ValueError("Only the inline detector can publish batches")
     if wavefront_cache is not None and (not inline or name != "estimate_depth_and_slice_diameter_fused"):
         raise ValueError("Only the inline depth stage can consume wavefronts")
@@ -161,7 +163,7 @@ def run_step(
             execute(command[2:], wavefront_cache=wavefront_cache)
         # The detector and predictor retain references to each other. Release
         # their tensors before allocating the reconstruction workspaces.
-        if name == "yolo_raw_minip_detection":
+        if _INLINE_MODULES.get(name) == "raw_detect_best":
             gc.collect()
     else:
         subprocess.run(command, cwd=REPO_ROOT, check=True)

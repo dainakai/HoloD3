@@ -11,8 +11,15 @@
     <header class="hero">
       <p class="eyebrow">Hologram particle inference</p>
       <h1>HoloD3 Workbench</h1>
-      <p>Try the packaged detector on a MinIP image, or run detection, depth, diameter, CSV export, and 3D visualization.</p>
+      <p>Choose a detector for both MinIP images and the full 3D pipeline.</p>
       <div class="badges"><span>{{ preset }}</span><span>local only</span><span>no tracking</span></div>
+      <label class="detector-choice">Particle detector
+        <select id="detector" {% if not selectable %}disabled{% endif %}>
+          <option value="yolo" {% if backend == "yolo" %}selected{% endif %}>YOLO26-L</option>
+          <option value="rfdetr" {% if backend == "rfdetr" %}selected{% endif %}>RF-DETR Large</option>
+          <option value="center" {% if backend == "center" %}selected{% endif %}>HoloD3 Center</option>
+        </select>
+      </label>
     </header>
 
     <section class="panel">
@@ -20,7 +27,7 @@
       <form id="detect-form">
         <label>Image file<input id="image-file" name="image" type="file" accept="image/*"></label>
         <label>Local image path<input id="image-path" name="image_path" value="{{ sample_image }}"></label>
-        <button type="submit">Run YOLO detection</button>
+        <button type="submit">Run detection</button>
       </form>
       <p id="detect-status" class="status">Ready.</p>
       <div id="detect-result" class="result hidden">
@@ -49,7 +56,9 @@
         <details>
           <summary>Model checkpoint paths</summary>
           <p class="hint">Use the packaged defaults, or enter trusted checkpoint paths visible to this machine. Never select a checkpoint from an untrusted source.</p>
-          <label>Detector<input name="yolo_weights" value="{{ models.yolo }}"></label>
+          <label data-backend="yolo">YOLO26-L<input name="yolo_weights" value="{{ models.yolo }}"></label>
+          <label data-backend="rfdetr">RF-DETR Large<input name="rfdetr_weights" value="{{ models.rfdetr }}"></label>
+          <label data-backend="center">HoloD3 Center<input name="center_weights" value="{{ models.center }}"></label>
           {% if automatic %}<p class="hint">Leave the depth and diameter paths empty for automatic selection. Custom paths under Auto select the original pipeline.</p>{% endif %}
           <label>Primary depth scorer<input name="depth_primary_weights" value="{{ '' if automatic else models.depth_primary }}" placeholder="Preset default"></label>
           <label>Fallback depth scorer<input name="depth_fallback_weights" value="{{ '' if automatic else models.depth_fallback }}" placeholder="Preset default"></label>

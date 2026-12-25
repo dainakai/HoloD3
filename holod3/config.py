@@ -15,6 +15,12 @@ import yaml
 
 from holod3.acquisition import AcquisitionConfig
 
+DETECTOR_WEIGHTS = {
+    "yolo": "models/production/detector.pt",
+    "rfdetr": "models/optional/rfdetr-large.pth",
+    "center": "models/optional/center.pt",
+}
+
 
 def repository_root() -> Path:
     """Return the HoloD3 asset root.
@@ -44,10 +50,15 @@ def resolve_asset_path(value: str | Path, root: Path | None = None) -> Path:
 
 @dataclass(frozen=True)
 class ModelConfig:
-    yolo: str
+    yolo: str | None
     depth_primary: str
     depth_fallback: str
     diameter: str
+    rfdetr: str | None = None
+    center: str | None = None
+
+    def paths(self) -> dict[str, str]:
+        return {name: path for name, path in asdict(self).items() if path is not None}
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,17 @@ class DetectionConfig:
     batch_size: int = 8
     image_load_workers: int = 4
     contrast_input_max: int = 75
+    backend: str = "yolo"
+
+    @classmethod
+    def for_backend(cls, backend: str) -> DetectionConfig:
+        if backend == "center":
+            return cls(backend=backend, confidence=0.25, nms_iou=1.0, contrast_input_max=255)
+        if backend == "rfdetr":
+            return cls(backend=backend, confidence=0.25, nms_iou=0.50, contrast_input_max=255)
+        if backend != "yolo":
+            raise ValueError(f"Unknown detector {backend!r}. Choose from {', '.join(DETECTOR_WEIGHTS)}.")
+        return cls()
 
 
 @dataclass(frozen=True)
@@ -187,12 +209,14 @@ class PipelineConfig:
         unknown = sorted(set(value) - required)
         if missing or unknown:
             raise ValueError(f"Inference config keys mismatch: missing={missing}, unknown={unknown}")
+        detection = dict(value["detection"])
+        defaults = DetectionConfig.for_backend(detection.get("backend", "yolo"))
         config = cls(
             schema_version=int(value["schema_version"]),
             preset_name=str(value["preset_name"]),
             description=str(value["description"]),
-            models=ModelConfig(**dict(value["models"])),
-            detection=DetectionConfig(**dict(value["detection"])),
+            models=ModelConfig(**{"yolo": None, **value["models"]}),
+            detection=replace(defaults, **detection),
             reconstruction=ReconstructionConfig(**dict(value["reconstruction"])),
             fallbacks=FallbackConfig(**dict(value["fallbacks"])),
             runtime=RuntimeConfig(**dict(value["runtime"])),
@@ -314,6 +338,13 @@ class PipelineConfig:
     def validate(self) -> None:
         if self.schema_version != 1:
             raise ValueError(f"Unsupported inference schema_version: {self.schema_version}")
+        backend = self.detection.backend
+        if backend not in DETECTOR_WEIGHTS:
+            raise ValueError(f"detection.backend must be one of {', '.join(DETECTOR_WEIGHTS)}")
+        paths = self.models.paths()
+        for name in self.required_model_fields():
+            if not isinstance(paths.get(name), (str, Path)) or not str(paths[name]).strip():
+                raise ValueError(f"models.{name} is required for this configuration")
         if not math.isfinite(self.detection.confidence) or not 0.0 <= self.detection.confidence <= 1.0:
             raise ValueError("detection.confidence must be between 0 and 1")
         if not math.isfinite(self.detection.nms_iou) or not 0.0 <= self.detection.nms_iou <= 1.0:
@@ -344,6 +375,12 @@ class PipelineConfig:
         for field, value in positive_integers.items():
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{field} must be positive")
+        if backend == "rfdetr" and self.detection.image_size % 32:
+            raise ValueError("RF-DETR Large requires detection.image_size to be a multiple of 32")
+        if backend == "center" and self.detection.image_size % 2:
+            raise ValueError("The center detector requires an even detection.image_size")
+        if backend == "center" and self.detection.nms_iou != 1.0:
+            raise ValueError("The center detector uses local peak suppression. Leave detection.nms_iou at 1.0.")
         for field, value in nonnegative_integers.items():
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{field} must be a non-negative integer")
@@ -447,10 +484,10 @@ class PipelineConfig:
             raise ValueError("fallbacks.diameter_min_bbox_side_um must be positive")
 
     def model_paths(self, root: Path | None = None) -> dict[str, Path]:
-        return {key: resolve_asset_path(value, root) for key, value in asdict(self.models).items()}
+        return {key: resolve_asset_path(value, root) for key, value in self.models.paths().items()}
 
     def required_model_fields(self) -> set[str]:
-        fields = {"yolo", "depth_primary", "diameter"}
+        fields = {self.detection.backend, "depth_primary", "diameter"}
         if self.fallbacks.depth_router:
             fields.add("depth_fallback")
         return fields
@@ -473,10 +510,25 @@ class PipelineConfig:
         updated.validate()
         return updated
 
+    def with_detector(self, backend: str, *, weights: str | Path | None = None) -> PipelineConfig:
+        """Switch just the MinIP detector, preserving runtime and downstream model choices."""
+        defaults = DetectionConfig.for_backend(backend)
+        detection = self.detection
+        if backend != detection.backend:
+            detection = replace(
+                detection,
+                backend=backend,
+                confidence=defaults.confidence,
+                nms_iou=defaults.nms_iou,
+                contrast_input_max=defaults.contrast_input_max,
+            )
+        path = str(weights) if weights is not None else self.models.paths().get(backend, DETECTOR_WEIGHTS[backend])
+        return replace(self, detection=detection).with_models(**{backend: path})
+
     def with_fallbacks(self, **changes: Any) -> PipelineConfig:
         updated = replace(self, fallbacks=replace(self.fallbacks, **changes))
         updated.validate()
         return updated
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {**asdict(self), "models": self.models.paths()}

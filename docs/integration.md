@@ -118,7 +118,7 @@ for detection in detections:
     print(detection.to_dict())
 ```
 
-Detector-only inference uses the validated MinIP contrast transform but does not reconstruct depth or diameter.
+Detector-only inference applies the selected detector's MinIP contrast transform and returns 2D boxes. For [HoloD3 Center](center.md) or [RF-DETR Large](rfdetr.md), pass a configuration such as `ParticleDetector(config=PipelineConfig.preset("portable-torch").with_detector("center"))`. Changing only the checkpoint path keeps the current detector architecture.
 
 ## Custom preprocessing plugin packaging
 

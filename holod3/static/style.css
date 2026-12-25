@@ -32,6 +32,7 @@ summary { grid-column: 1 / -1; color: #c9dad6; cursor: pointer; font-weight: 700
 label small { color: var(--muted); }
 .hint { grid-column: 1 / -1; margin: -8px 0 0; font-size: .82rem; }
 .hint code { color: #bcebdd; }
+.detector-choice { margin-top: 24px; max-width: 340px; }
 input, select { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 12px 13px; background: #091416; color: var(--text); }
 input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); border-color: var(--accent); }
 fieldset { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 10px; padding: 16px; }

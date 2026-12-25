@@ -27,7 +27,7 @@ class ArtifactStatus:
         return self.exists and self.size_matches and self.hash_matches is not False
 
 
-ModelScope = Literal["production", "reproduction", "all"]
+ModelScope = Literal["production", "reconstruction", "reproduction", "all"]
 
 
 @dataclass(frozen=True)
@@ -52,11 +52,25 @@ def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     return digest.hexdigest()
 
 
-def load_production_manifest(path: str | Path | None = None) -> dict[str, Any]:
+def load_production_manifest(
+    path: str | Path | None = None, *, detector: str = "yolo", phase_overlap: bool = False,
+) -> dict[str, Any]:
     resolved = resolve_asset_path(path or "models/production/manifest.json")
     payload = json.loads(resolved.read_text(encoding="utf-8"))
     if payload.get("schema_version") != 1 or not isinstance(payload.get("artifacts"), list):
         raise ValueError(f"Unsupported production manifest: {resolved}")
+    if detector != "yolo":
+        optional = payload.get("optional_detectors", {}).get(detector)
+        if optional is None:
+            raise ValueError(f"No reference checkpoint for detector {detector!r} in {resolved}")
+        payload["artifacts"] = [optional if item["id"] == "detector" else item for item in payload["artifacts"]]
+    if phase_overlap:
+        phase = payload.get("phase_overlap", [])
+        expected = {"depth-primary", "diameter", "axial-correction", "focus-comparison", "rim-correction"}
+        if len(phase) != len(expected) or {entry["id"] for entry in phase} != expected:
+            raise ValueError(f"Incomplete phase-overlap manifest: {resolved}")
+        (selected_detector,) = (item for item in payload["artifacts"] if item["id"] == "detector")
+        payload["artifacts"] = [selected_detector, *phase]
     return payload
 
 
@@ -119,7 +133,7 @@ def fetch_model_artifacts(
     byte size and, by default, SHA-256 after download.
     """
 
-    if scope not in {"production", "reproduction", "all"}:
+    if scope not in {"production", "reconstruction", "reproduction", "all"}:
         raise ValueError(f"Unsupported model scope: {scope}")
     if not check_hash:
         raise ValueError("Model downloads always require SHA-256 verification; omit the size-only request.")
@@ -194,11 +208,15 @@ def fetch_model_artifacts(
 def verify_production_artifacts(
     *,
     root: Path | None = None,
+    detector: str = "yolo",
+    phase_overlap: bool = False,
     artifact_ids: Iterable[str] | None = None,
     check_hash: bool = True,
 ) -> list[ArtifactStatus]:
     asset_root = (root or repository_root()).resolve()
-    manifest = load_production_manifest(asset_root / "models" / "production" / "manifest.json")
+    manifest = load_production_manifest(
+        asset_root / "models" / "production" / "manifest.json", detector=detector, phase_overlap=phase_overlap,
+    )
     selected = set(artifact_ids) if artifact_ids is not None else None
     statuses: list[ArtifactStatus] = []
     for artifact in manifest["artifacts"]:

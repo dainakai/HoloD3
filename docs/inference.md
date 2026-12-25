@@ -4,19 +4,18 @@
 
 When enabled in the acquisition, [temporal background removal](acquisitions.md#temporal-background-removal) first estimates each camera's background from the full source sequence and saves corrected selected holograms. Image transforms and calibration follow this correction. Detection and depth/diameter inference share these corrected inputs.
 
-For every selected frame, HoloD3:
+HoloD3 processes each selected frame independently.
 
-1. copies a supplied MinIP or reconstructs one from raw holograms;
-2. applies the detector contrast mapping and YOLO particle detection;
-3. measures a contrast-area region for particle centre and depth conditioning;
-4. reconstructs the configured depth planes;
-5. scores every selected plane with the primary depth model;
-6. optionally routes small-particle rows through the fallback depth model;
-7. evaluates the diameter model at the selected plane;
-8. optionally applies the large-particle diameter safety rule; and
-9. writes `particles_3d.csv`, provenance, timing, and an animated HTML view.
+1. Copy the supplied MinIP or reconstruct it from raw holograms.
+2. Detect particles using YOLO26-L, [HoloD3 Center](center.md) or [RF-DETR Large](rfdetr.md).
+3. Measure a contrast-area region for diameter and depth conditioning. Center keeps the detected centre for the depth crop. The other detectors use the contrast centroid when available.
+4. Reconstruct the configured depth planes.
+5. Score every selected plane with the primary depth model.
+6. Optionally route small particles through the fallback depth model.
+7. Evaluate the diameter model at the selected plane.
+8. Optionally apply the large-particle diameter safety rule.
 
-No step links a particle across frames.
+The pipeline writes `particles_3d.csv`, provenance, timing and an animated HTML view. No step links a particle across frames.
 
 ## Presets
 
@@ -42,7 +41,7 @@ In Python, pass `phase_overlap=True`, `False` or `None` to `HoloD3Pipeline`. Ins
 
 `production` uses TensorRT FP16 for the two learned reconstruction models and refuses silent backend fallback. It requires CUDA, `torch-tensorrt`, and a compatible GPU. The first shape invocation may compile engines; later invocations are faster.
 
-Depth and diameter state-dictionary checkpoints are loaded with PyTorch's restricted weights-only loader. Ultralytics detector checkpoints are executable pickle-based artifacts; use only checkpoints you created or obtained from a trusted source. This warning applies especially to checkpoint paths entered in the trusted-local Web UI.
+Depth and diameter state-dictionary checkpoints are loaded with PyTorch's restricted weights-only loader. Detector checkpoints can contain executable pickle data. Use only checkpoints you created or obtained from a trusted source. This warning applies especially to checkpoint paths entered in the trusted-local Web UI.
 
 These two presets use the same detector, thresholds, model weights, reconstruction grid from the acquisition file, and fallback semantics.
 
@@ -225,7 +224,7 @@ The normal production checkpoint locations are:
 | Small-particle depth fallback | `models/production/depth-fallback.pt` |
 | Reconstructed-slice diameter regressor | `models/production/diameter.pt` |
 
-Use `--yolo-weights`, `--depth-primary-weights`, `--depth-fallback-weights`, and `--diameter-weights` to replace them independently. A custom inference YAML may also replace paths and all thresholds.
+Use `--detector-weights`, `--depth-primary-weights`, `--depth-fallback-weights`, and `--diameter-weights` to replace them independently. The existing `--yolo-weights` option remains available for YOLO. Select [Center](center.md) with `--detector center` or [RF-DETR](rfdetr.md) with `--detector rfdetr`. A custom inference YAML may also replace paths and thresholds.
 
 ## Optional fallback rules
 

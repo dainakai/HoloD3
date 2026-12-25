@@ -108,7 +108,8 @@ def test_failed_writer_does_not_wait_for_queue_space(tmp_path: Path) -> None:
         writer.close()
 
 
-def test_inline_overlap_dispatch_and_wall_accounting(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("backend", ["yolo", "center", "rfdetr"])
+def test_inline_overlap_dispatch_and_wall_accounting(monkeypatch: pytest.MonkeyPatch, backend: str) -> None:
     from types import SimpleNamespace
 
     from src.pipeline import runtime
@@ -134,9 +135,9 @@ def test_inline_overlap_dispatch_and_wall_accounting(monkeypatch: pytest.MonkeyP
     detector = ["python", str(runtime.DETECTION_DIR / "raw_detect_best.py"), "--out-csv", "input.csv"]
     measurements = ["python", str(runtime.DETECTION_DIR / "raw_detections_depth_input.py"), "--raw-csv", "input.csv"]
     steps = []
-    runtime.run_overlapped_detection(detector, measurements, steps)
+    runtime.run_overlapped_detection(detector, measurements, steps, backend=backend)
     assert seen == [measurements[2:], detector[2:], 432]
-    assert steps[1]["overlapped_with"] == steps[0]["step"] == "yolo_raw_minip_detection"
+    assert steps[1]["overlapped_with"] == steps[0]["step"] == f"{backend}_raw_minip_detection"
     assert [step["elapsed_sec"] for step in steps] == [9.0, 3.0]
     with pytest.raises(ValueError, match="Only the inline detector"):
         runtime.run_step("yolo_raw_minip_detection", detector, [], on_batch=seen.append)

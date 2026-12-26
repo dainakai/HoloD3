@@ -98,6 +98,12 @@ The UI has no authentication and can read server-side paths. Keep it bound to `1
 
 ## Your own acquisition
 
+**Other sensors and optics on main.** Use a square side or `image_size_px: [width, height]` in your acquisition file. The optional `--phase-overlap` switch now adapts the depth and diameter models to your pitch, wavelength and depth range. Auto keeps its original selection policy. See [other sensors and optics](docs/optical-scaling.md) for the tested conditions, accuracy and limits. To try the 768 × 640 example with the optional Center and phase weights installed, run
+
+```bash
+uv run holod3 infer --acquisition data/demo/green/dual.yaml --detector center --phase-overlap --run-dir runs/green
+```
+
 Copy the matching template and edit every value marked for the user:
 
 ```bash

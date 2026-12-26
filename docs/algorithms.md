@@ -55,7 +55,9 @@ The regressor learns diameter in µm at the training pitch $p_t$ (10 µm/px for 
 
 ## Phase-overlap estimator in v0.3.0
 
-The [phase-overlap preset](../configs/inference/phase-overlap.yaml) needs a 1,024 × 1,024 image, 10 µm/px, wavelength 0.6328 µm and 1,024 planes spaced 100 µm apart. It uses five files in addition to a detector. [Checkpoint identities](../models/production/manifest.json) and [the training and inference details](radial-depth.md) identify the compatible set.
+The [original phase-overlap preset](../configs/inference/phase-overlap.yaml) needs a 1,024 × 1,024 image, 10 µm/px, wavelength 0.6328 µm and 1,024 planes spaced 100 µm apart. It uses five files in addition to a detector. [Checkpoint identities](../models/production/manifest.json) and [the training and inference details](radial-depth.md) identify the compatible set.
+
+On main, [optical scaling](optical-scaling.md) adapts the same five models to different sensor dimensions and optical sampling. The distances and bounds in this table are in reference units.
 
 | File | Computation |
 |---|---|

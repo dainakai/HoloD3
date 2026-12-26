@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from holod3.acquisition import AcquisitionConfig
+from holod3.phase_grid import PhaseGrid, reference_grid
 
 DETECTOR_WEIGHTS = {
     "yolo": "models/production/detector.pt",
@@ -71,6 +72,14 @@ class DetectionConfig:
     image_load_workers: int = 4
     contrast_input_max: int = 75
     backend: str = "yolo"
+    use_native_size: bool = False
+
+    def input_size(self, side: int) -> int:
+        """Keep the recorded pixel scale where the detector supports dynamic inputs."""
+        if not self.use_native_size or self.backend == "rfdetr":
+            return self.image_size
+        stride = 2 if self.backend == "center" else 32
+        return (side + stride - 1) // stride * stride
 
     @classmethod
     def for_backend(cls, backend: str) -> DetectionConfig:
@@ -100,6 +109,7 @@ class ReconstructionConfig:
     focus_comparison: str | None = None
     frame_correction: str | None = None
     rim_correction: str | None = None
+    scale_phase_overlap: bool = False
 
 
 @dataclass(frozen=True)
@@ -251,17 +261,15 @@ class PipelineConfig:
         if phase_overlap is False or (phase_overlap is None and not recovering):
             return cls.preset(fallback)
 
-        optics = acq.optics
         reason = None
-        if not (
-            optics.image_size_px == 1024 and optics.slice_count == 1024
-            and math.isclose(optics.wavelength_um, 0.6328, rel_tol=1e-6)
-            and math.isclose(optics.pixel_pitch_um, 10.0)
-            and math.isclose(optics.slice_spacing_um, 100.0)
-        ):
-            reason = "requires 1024 px, 1024 slices, 0.6328 um wavelength, 10 um/px and 100 um slice spacing"
+        if not reference_grid(acq.optics):
             if phase_overlap:
-                raise ValueError(f"Phase overlap {reason}")
+                PhaseGrid(acq.optics)  # Fail before launching a detector on an invalid depth interval.
+                return cls.preset("phase-overlap-scaled")
+            reason = (
+                "automatic selection requires 1024 px, 1024 slices, 0.6328 um wavelength, 10 um/px and "
+                "100 um slice spacing. Use --phase-overlap for experimental scaling"
+            )
         config = cls.preset("phase-overlap-i56")
         if reason is None and phase_overlap is None:
             recon = config.reconstruction
@@ -274,18 +282,30 @@ class PipelineConfig:
             warnings.warn(f"Phase overlap unavailable ({reason}). Using {fallback}.", RuntimeWarning, stacklevel=2)
             return cls.preset(fallback)
 
+        return config._portable_phase_runtime()
+
+    def _portable_phase_runtime(self) -> PipelineConfig:
         # The standard installation does not require the optional GPU or CSV extras.
         try:
             cuda_kernels = find_spec("cuda.bindings") is not None
         except ModuleNotFoundError:
             cuda_kernels = False
-        return config.with_runtime(
+        return self.with_runtime(
             device="auto", yolo_device="auto", fused_radial_reductions=cuda_kernels,
             particle_csv_backend="polars" if find_spec("polars") else "pandas",
         )
 
     @classmethod
     def preset(cls, name: str = "production") -> PipelineConfig:
+        if name == "phase-overlap-scaled":
+            base = cls.preset("phase-overlap")
+            return replace(
+                base, preset_name=name,
+                description="Experimental phase overlap with physical propagation and scaled model coordinates.",
+                detection=replace(base.detection, use_native_size=True),
+                reconstruction=replace(base.reconstruction, scale_phase_overlap=True),
+                runtime=replace(base.runtime, complex_field_cache_mib=4096),
+            )._portable_phase_runtime()
         if name in {"phase-overlap-i32", "phase-overlap-i56"}:
             base = cls.preset("phase-overlap")
             taps = 56 if name == "phase-overlap-i56" else 32
@@ -331,7 +351,7 @@ class PipelineConfig:
         except KeyError as exc:
             raise ValueError(
                 f"Unknown preset {name!r}. Choose production, portable-torch, refined, refined-torch, "
-                "refined-area, refined-area-torch, radial-area, phase-overlap, phase-overlap-i32 or phase-overlap-i56."
+                "refined-area, refined-area-torch, radial-area, phase-overlap, phase-overlap-scaled, phase-overlap-i32 or phase-overlap-i56."
             ) from exc
         return cls.load(repository_root() / "configs" / "inference" / filename)
 
@@ -339,6 +359,8 @@ class PipelineConfig:
         if self.schema_version != 1:
             raise ValueError(f"Unsupported inference schema_version: {self.schema_version}")
         backend = self.detection.backend
+        if not isinstance(self.detection.use_native_size, bool):
+            raise ValueError("detection.use_native_size must be a boolean")
         if backend not in DETECTOR_WEIGHTS:
             raise ValueError(f"detection.backend must be one of {', '.join(DETECTOR_WEIGHTS)}")
         paths = self.models.paths()
@@ -416,6 +438,13 @@ class PipelineConfig:
                 comparison is not None, self.runtime.diameter_model_backend,
                 self.reconstruction.slice_start, self.reconstruction.slice_end,
             )
+        if not isinstance(self.reconstruction.scale_phase_overlap, bool):
+            raise ValueError("reconstruction.scale_phase_overlap must be a boolean")
+        if self.reconstruction.scale_phase_overlap and (
+            not rim or self.reconstruction.frame_correction or self.reconstruction.slice_end != 0
+            or self.runtime.interpolate_minip
+        ):
+            raise ValueError("Scaled phase overlap requires rim correction, full range (end 0), direct MinIP and no frame correction")
         frame = self.reconstruction.frame_correction
         if frame is not None:
             if not isinstance(frame, str) or not frame.strip():

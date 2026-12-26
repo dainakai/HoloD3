@@ -163,3 +163,25 @@ article .specimen { display:grid; grid-template-columns:1fr 1fr .98fr; gap:14px 
   article pre code { white-space:pre-wrap }
   .specimen,tr { break-inside:avoid }
 }
+
+
+.optical-study { margin:1.5em 0; font-size:15px }
+.optical-controls { display:flex; align-items:end; gap:12px 24px; flex-wrap:wrap; margin-bottom:16px }
+.optical-controls label { display:grid; gap:4px; max-width:100%; font-weight:600 }
+.optical-controls select { min-width:0; font-weight:400; border:1px solid #adb5c1; border-radius:2px; background:white; padding:5px 8px }
+.optical-controls select:disabled { color:var(--fade) }
+.optical-study table { table-layout:fixed }
+.optical-study tbody th { font-weight:400; vertical-align:middle; border-color:#e0e2e4 }
+.optical-study th:first-child { width:31%; overflow-wrap:anywhere }
+.optical-study td,.optical-study th { padding:7px 9px; text-align:right }
+.optical-study th:first-child { padding-left:0; text-align:left }
+.optical-study td span { display:block; height:4px; background:#727a84; margin:4px 0 1px }
+.optical-study td:last-child,.optical-study thead th:last-child { color:var(--blue); font-weight:620 }
+.optical-study td:last-child span { background:var(--blue) }
+.optical-study figcaption { margin-top:12px; color:var(--fade); line-height:1.4 }
+@media(max-width:560px) {
+  .optical-study th:first-child { width:40% }
+  .optical-study td,.optical-study th { padding:6px 4px }
+  .optical-controls { gap:10px }
+  .optical-controls label { flex:1 0 auto }
+}

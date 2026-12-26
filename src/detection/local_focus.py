@@ -27,9 +27,9 @@ def contrast_filters(device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
     return filters * (radii / 10).sqrt() * CONTRAST_WEIGHT, radii
 
 
-def local_phase(wavelength_um: float, pitch_um: float, device: torch.device) -> torch.Tensor:
+def local_phase(wavelength_um: float, pitch_um: float, device: torch.device, *, side: int = SIDE) -> torch.Tensor:
     """Phase in rad/um for backward propagation with the constant carrier removed."""
-    axis = torch.fft.fftfreq(SIDE, d=pitch_um, device=device)
+    axis = torch.fft.fftfreq(side, d=pitch_um, device=device)
     q = wavelength_um**2 * (axis[:, None].square() + axis[None, :].square())
     # 1 - sqrt(1-q) loses precision for low spatial frequencies.
     return (2 * math.pi / wavelength_um) * q / (1 + torch.sqrt(1 - q))
@@ -60,10 +60,12 @@ class LocalFocus:
     """Keep only one block of fields plus the winning complex patch per particle."""
 
     def __init__(
-        self, setup: PropagationSetup, wavelength_um: float, pitch_um: float, block: int, *, retain_fields: bool = True
+        self, setup: PropagationSetup, wavelength_um: float, pitch_um: float, block: int, *, retain_fields: bool = True,
+        image_shape: tuple[int, int] | None = None,
     ):
         device = setup.slice_transfer.device
         self.image_size = setup.image_size
+        self.height, self.width = image_shape or (setup.image_size, setup.image_size)
         self.side = setup.padding_side
         self.margin = (self.side - self.image_size) // 2
         self.filters, self.radii = contrast_filters(device)
@@ -84,7 +86,7 @@ class LocalFocus:
         yy = y0[:, None, None] + axis[None, :, None]
         self.xx = (xx + self.margin).clamp(0, self.side - 1)
         self.yy = (yy + self.margin).clamp(0, self.side - 1)
-        self.valid = ((xx >= 0) & (xx < self.image_size) & (yy >= 0) & (yy < self.image_size))[
+        self.valid = ((xx >= 0) & (xx < self.width) & (yy >= 0) & (yy < self.height))[
             :, HALO:-HALO, HALO:-HALO
         ]
         self.valid = self.valid.contiguous()

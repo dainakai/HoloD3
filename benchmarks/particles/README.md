@@ -69,3 +69,16 @@ Set the label to the actual test GPU. This reads every completed run and produce
 To recreate the static figure from the collected results, run `"$PY" -m benchmarks.particles.figure --web "$B/tables"`. Pass `--font /path/to/Helvetica.otf` to use a local Helvetica font when it is not registered system-wide.
 
 The original run used the RTX 4060 Ti for simulation and oracle calibration, and the RTX 4080 SUPER for **all** test measurements. Calibration on a separate device overlapped some evaluations. Avoid overlapping two timed jobs on the same GPU. Only the evaluation device is used in speed comparisons.
+
+
+## Optical scaling study
+
+The [other sensors and optics study](../../docs/optical-scaling.md) compares the original Torch estimator and scaled phase overlap in a separate directory. Start with `runs/particle-benchmark/data` from the simulation or verified archive above. Install the original reconstruction weights, Center and all five phase files from the [model guide](../../models/README.md). Run from the checkout containing `phase-overlap-scaled`.
+
+```bash
+uv run python -m benchmarks.particles.optics runs/scaled-optics
+```
+
+For separate steps pass `--stage generate`, `--stage run` or `--stage score`. Use `--base path/to/data` to change the location of the original three cases. Generation writes three additional cases in `extra/`. Each has five independent primary and secondary exposures, a single shared truth table and both acquisition files. The angular spectrum renderer uses twice the longer image dimension on each axis. Each camera aperture is centered on that field. The [Green example](../../data/demo/green/dual.yaml) contains the first pair of exposures from that run.
+
+Each method receives the same primary images for a given case and the same sensor-size setting for Center. `portable-torch` overrides `detection.use_native_size` to match the scaled preset. The two methods use the same projection planes and independent pipeline invocations. The original estimates use `depth_um` and `final_diameter_um`. The scaled estimates use `rim_depth_um` and `rim_diameter_um`. The output `runs/scaled-optics/optics.csv` has one row for each case, mode, method and XY gate. It includes the pipeline summary time per frame, repeated across gates. Compare it with the [published table](../../docs/benchmarks/particles/optics.csv). Device, runtime versions and startup overhead affect timings. The earlier release runs and RIHVR oracle belong to the original study.

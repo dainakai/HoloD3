@@ -69,16 +69,18 @@ transforms:
 | `frames.minip` | Optional precomputed detector projections. When omitted, HoloD3 reconstructs them from the raw holograms. |
 | `wavelength_um` | Illumination wavelength in micrometres. |
 | `pixel_pitch_um` | Effective object/sensor-plane pixel pitch represented by one input pixel, in micrometres. It sets the physical scale for `x_um`, `y_um` and diameter. For a magnified image use the effective object-plane pitch after any binning. |
-| `image_size_px` | Expected square image side after transforms. |
+| `image_size_px` | Side length for square images, or `[width, height]` after transforms. Both cameras and the MinIP must agree. |
 | `reconstruction_start_um` | Physical depth of slice 1. |
 | `slice_spacing_um` | Distance between adjacent reconstructed slices. |
 | `slice_count` | Number of reconstruction planes. |
 | `phase_retrieval_distance_um` | Propagation distance from the primary to secondary camera plane. |
 | `phase_retrieval_iterations` | Alternating amplitude-constraint iterations for dual-camera mode. |
-| `fft_padding_side` | Padded FFT side. It must be at least `image_size_px`, with an even difference. |
+| `fft_padding_side` | Use `auto` to add one quarter of the longer side (rounded up) on each edge of the square working field. An explicit integer must reach the longer side and differ from it by an even number. If omitted, HoloD3 retains the original 1,536 px default where it fits and uses `auto` otherwise. |
 | `minip_slice_step` | Plane stride used only when HoloD3 generates a MinIP. A larger value is faster but samples fewer planes. |
 
-For a predicted one-based `slice`, HoloD3 reports:
+For an example with a rectangular aperture and a different wavelength, see the [768 × 640 acquisition](../data/demo/green/dual.yaml) and [optical scaling](optical-scaling.md). Use one effective pitch for both axes. Images with anisotropic pixels need prior calibration onto a square-pixel grid.
+
+Use the one-based `slice_refined` when present, or `slice` for an integer-plane estimate. The corresponding coordinates are
 
 ```text
 z_um = (slice - 1) * slice_spacing_um

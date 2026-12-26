@@ -210,7 +210,7 @@ class HoloD3Pipeline:
             "--contrast-in-max",
             str(detection.contrast_input_max),
             f"--{prefix}-imgsz",
-            str(detection.image_size),
+            str(detection.input_size(acquisition_config.optics.image_side)),
             f"--{prefix}-batch-size",
             str(detection.batch_size),
             f"--{prefix}-image-load-workers",
@@ -276,6 +276,8 @@ class HoloD3Pipeline:
             command.extend(["--complex-max-candidates", str(reconstruction.complex_max_candidates)])
         if reconstruction.local_refinement:
             command.append("--local-refinement")
+        if reconstruction.scale_phase_overlap:
+            command.append("--scale-phase-overlap")
         if reconstruction.phase_centroids:
             command.append("--phase-centroids")
         if reconstruction.axial_correction:

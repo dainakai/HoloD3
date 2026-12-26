@@ -43,12 +43,12 @@
         {% if automatic %}
         <label>Phase overlap
           <select name="phase_overlap">
-            <option value="auto">Auto · on for phase retrieval</option>
-            <option value="on">On · include single Gabor</option>
+            <option value="auto">Auto · reference grid, dual camera</option>
+            <option value="on">On · allow other optics and single Gabor</option>
             <option value="off">Off · original models</option>
           </select>
         </label>
-        <p class="hint">Auto uses phase overlap for compatible dual-camera phase retrieval when the weights are installed. On also supports single Gabor with zero initial phase. The models were trained on dual-camera data. Gabor accuracy is uncalibrated.</p>
+        <p class="hint">Auto uses phase overlap for compatible dual-camera phase retrieval when the weights are installed. On uses experimental optical scaling outside the reference grid. It also supports single Gabor with zero initial phase. The models were trained on dual-camera data. Gabor accuracy is uncalibrated.</p>
         {% endif %}
         <p class="hint">The included file selects the real experimental demo. Copy a template from <code>configs/acquisitions/</code> for your data.</p>
         <label>Output directory <small>optional</small><input name="run_dir" placeholder="A timestamped runs/web directory"></label>

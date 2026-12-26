@@ -23,7 +23,7 @@ print(result.visualization_html)
 
 `PipelineResult` also exposes the raw detection CSV, fused depth/diameter metrics, hybrid-diameter metrics, and run directory. For a `stop_after_preprocessing=True` run, the particle path refers to `raw_detections.csv` and both learned-stage metric paths are `None` because those stages did not run.
 
-The default pipeline resolves the [automatic policy](inference.md#presets) for every acquisition. Pass `phase_overlap=True` to opt in on single Gabor or `phase_overlap=False` to disable the update. Passing a named preset such as `HoloD3Pipeline("portable-torch")` pins it for every call.
+The default pipeline resolves the [automatic policy](inference.md#presets) for every acquisition. Pass `phase_overlap=True` to opt in on single Gabor or [other sensor sizes and optical grids](optical-scaling.md) or `phase_overlap=False` to disable the update. Passing a named preset such as `HoloD3Pipeline("portable-torch")` pins it for every call.
 
 To use the automatic estimator with an alternate detector, resolve the acquisition first and then select the detector. Use the same acquisition for the run.
 

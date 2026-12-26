@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from holod3.artifacts import sha256_file
+from holod3.phase_grid import PhaseGrid
 
 FORMAT = "phase_rim_v1"
 ENSEMBLE_FORMAT = "phase_rim_ensemble_v1"
@@ -252,7 +253,9 @@ class RimCorrection:
         return torch.cat((delta, eligible[:, None]), dim=1).cpu().numpy()
 
 
-def append_rim_estimates(rows: pd.DataFrame, measurements: np.ndarray, start_um: float) -> None:
+def append_rim_estimates(
+    rows: pd.DataFrame, measurements: np.ndarray, start_um: float, *, grid: PhaseGrid | None = None,
+) -> None:
     """Apply corrections only to final rows and keep the original fallback and coordinates."""
     if any(name in rows for name in OUTPUTS):
         raise ValueError("Rim correction columns already present")
@@ -263,7 +266,10 @@ def append_rim_estimates(rows: pd.DataFrame, measurements: np.ndarray, start_um:
         raise ValueError("Invalid rim correction measurements")
     used = measurements[:, 2].astype(bool) & ~rows["diameter_fallback_to_contrast_area"].to_numpy(bool)
     delta = np.where(used[:, None], measurements[:, :2], 0.0)
-    z = (rows["z_um"].to_numpy(float) + delta[:, 0]).clip(0.0, 102300.0)
+    if grid is not None:
+        # Validate corrections in training units before converting them to physical increments.
+        delta = delta * np.asarray([grid.z, grid.xy])
+    z = (rows["z_um"].to_numpy(float) + delta[:, 0]).clip(0.0, grid.extent_um if grid else 102300.0)
     d = rows["final_diameter_um"].to_numpy(float) + delta[:, 1]
     values = np.column_stack((z, z + start_um, d))
     if not np.isfinite(values).all() or (d <= 0).any():

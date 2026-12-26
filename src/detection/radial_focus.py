@@ -16,13 +16,15 @@ class RadialFocus:
     the winning complex patch for each particle persists across all blocks.
     """
 
-    def __init__(self, model: RadialRanker, local: LocalFocus, slices: list[int]):
+    def __init__(self, model: RadialRanker, local: LocalFocus, slices: list[int] | list[float]):
         if len(local.fields) < 2 or not slices:
             raise ValueError("Radial scoring needs a field block and at least one plane")
         self.model = model
         self.local = local
         self.profiles = RadialProfiles(local.fields.device)
-        self.slices = torch.tensor(slices, device=local.fields.device, dtype=torch.int32)
+        # A scaled scan can end between reference planes. Keep that exact endpoint for ranking and refocus.
+        dtype = torch.float32 if any(isinstance(z, float) for z in slices) else torch.int32
+        self.slices = torch.tensor(slices, device=local.fields.device, dtype=dtype)
 
     def begin_frame(self, x: torch.Tensor, y: torch.Tensor, rows: pd.DataFrame) -> None:
         self.local.begin_frame(x, y)

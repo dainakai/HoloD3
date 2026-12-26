@@ -25,7 +25,7 @@ PEAKS = 3
 EXCLUSION = 16  # Each selected peak suppresses neighbours within 1,600 um.
 
 
-def peak_capacity(slices: list[int]) -> int:
+def peak_capacity(slices: list[int] | list[float]) -> int:
     """An exact upper bound on the raw rank of the third separated peak."""
     if not slices or any(a >= b for a, b in zip(slices, slices[1:])):
         raise ValueError("Expected strictly increasing depth slices")
@@ -74,7 +74,7 @@ class ComplexFocus(RadialFocus):
         self,
         model: RadialRanker,
         local: LocalFocus,
-        slices: list[int],
+        slices: list[int] | list[float],
         refiner: SpatialRefiner,
         margin: float,
         *,
@@ -179,6 +179,7 @@ class ComplexFocus(RadialFocus):
             raise ValueError("No finite coarse focus score for one or more particles")
         if (
             self.cache is not None and self.kernels is not None and torch.is_inference_mode_enabled()
+            and self.slices.dtype == torch.int32
             and self.scores.dtype == torch.float32 and len(self.slices) <= 128 and self.max_candidates <= 13
         ):
             # Only a complete field cache has one column per slice, in acquisition order.

@@ -2,6 +2,8 @@
 
 The `radial-area` preset uses the existing detector with a compact plane ranker and an area model trained on locally refocused images. It uses PyTorch for both reconstruction models and chooses CUDA when available. The original presets remain available.
 
+The sampling constraints below describe the original models in their training units. For the complete five-file phase-overlap estimator, the optional [scaled preset](optical-scaling.md) converts between those units and the acquisition. Standalone radial, area and frame-correction presets keep their original restrictions.
+
 ## Run the preset
 
 Install the [production detector](../README.md#one-frame-quick-start) and place the two trusted experimental weights in `models/experimental/depth-radial.pt` and `models/experimental/diameter-refocused.pt`. The production manifest does not include these weights. You can also point `--depth-primary-weights` and `--diameter-weights` to separate files.

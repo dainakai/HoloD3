@@ -107,13 +107,27 @@ def test_phase_overlap_auto_is_per_acquisition_and_respects_explicit_options(pha
         HoloD3Pipeline("production", phase_overlap=True)
 
 
-def test_phase_overlap_auto_fallback_and_explicit_failure(phase_acquisitions, tmp_path):
+def test_phase_overlap_auto_fallback_and_explicit_scaling(phase_acquisitions, tmp_path):
     dual, single = phase_acquisitions
     unsupported = replace(dual, optics=replace(dual.optics, wavelength_um=0.532))
     with pytest.warns(RuntimeWarning, match="wavelength"):
         assert PipelineConfig.for_acquisition(unsupported, fallback="portable-torch").preset_name == "portable-torch"
-    with pytest.raises(ValueError, match="wavelength"):
-        PipelineConfig.for_acquisition(unsupported, phase_overlap=True)
+    scaled = PipelineConfig.for_acquisition(unsupported, phase_overlap=True)
+    assert scaled.preset_name == "phase-overlap-scaled"
+    assert scaled.reconstruction.scale_phase_overlap
+    assert not scaled.runtime.interpolate_minip
+    assert PipelineConfig.from_mapping(scaled.to_dict()) == scaled
+    with pytest.raises(ValueError, match="direct MinIP"):
+        scaled.with_runtime(interpolate_minip=True)
+    rect = replace(unsupported, optics=replace(unsupported.optics, image_size_px=(768, 640)))
+    center_path = tmp_path / scaled.with_detector("center").models.center
+    center_path.parent.mkdir(parents=True, exist_ok=True)
+    center_path.touch()
+    command = HoloD3Pipeline(scaled.with_detector("center")).build_command(acquisition=rect, run_dir=tmp_path / "run")
+    assert "--scale-phase-overlap" in command and "--interpolate-minip" not in command
+    assert command[command.index("--detector-imgsz") + 1] == "768"
+    assert scaled.with_detector("yolo").detection.input_size(773) == 800
+    assert scaled.with_detector("rfdetr").detection.input_size(773) == 1024
     (tmp_path / PipelineConfig.preset("phase-overlap").reconstruction.rim_correction).unlink()
     with pytest.warns(RuntimeWarning, match="rim-large"):
         assert PipelineConfig.for_acquisition(dual).preset_name == "production"

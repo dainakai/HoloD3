@@ -33,7 +33,8 @@ from holod3.config import (  # noqa: E402
     validate_minip_taps,
     validate_rim_correction,
 )
-from holod3.acquisition import AcquisitionConfig, GABOR_MODEL_WARNING  # noqa: E402
+from holod3.acquisition import AcquisitionConfig  # noqa: E402
+from holod3.phase_grid import PhaseGrid, model_domain_warning
 from holod3.background import prepare_background_holograms  # noqa: E402
 from holod3.reconstruction import WavefrontCache, prepare_minip_images  # noqa: E402
 from src.pipeline.runtime import (  # noqa: E402
@@ -169,6 +170,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--depth-scorer", choices=["focus", "radial", "complex"], default="focus")
     p.add_argument("--complex-field-cache-mib", type=int, default=0, help="Field stack limit in MiB (0 streams).")
     p.add_argument("--complex-max-candidates", type=int, choices=[3, 9, 13], default=3)
+    p.add_argument("--scale-phase-overlap", action="store_true", help="Use physical optics with reference model units.")
     p.add_argument("--phase-centroids", action="store_true", help="Report diagnostic centres from the phase area mask.")
     p.add_argument("--rim-correction", type=Path, help="Append estimates from the measured phase mask rim.")
     p.add_argument("--frame-correction", type=Path, help="Append depth and diameter estimates using all detections per image.")
@@ -236,6 +238,8 @@ def main() -> None:
         raise ValueError("--fused-radial-reductions requires radial or complex depth on a CUDA device")
     acquisition_path = repo_path(args.acquisition_config)
     acquisition = AcquisitionConfig.load(acquisition_path)
+    if isinstance(acquisition.optics.image_size_px, tuple):
+        args.fused_radial_reductions = False  # These CUDA kernels require a square aperture.
     selected_records = acquisition.selected_records(
         limit=args.limit,
         start_index=args.start_index,
@@ -261,12 +265,18 @@ def main() -> None:
             axial_path is not None, args.complex_field_cache_mib, args.complex_max_candidates, args.depth_slice_step,
         )
     rim_path = repo_path(args.rim_correction) if args.rim_correction is not None else None
+    phase_grid = PhaseGrid(acquisition.optics) if args.scale_phase_overlap else None
+    if phase_grid:
+        if not rim_path or args.frame_correction or args.depth_slice_end or args.interpolate_minip:
+            raise ValueError("Scaled phase overlap requires full-range rim correction, direct MinIP and no frame correction")
+        phase_grid.check_cache(acquisition.reconstruction.fft_padding_side, args.complex_field_cache_mib)
+        print("Experimental phase overlap: using scaled model coordinates", phase_grid.summary(), file=sys.stderr)
     if rim_path:
         validate_rim_correction(
             pair_path is not None, args.diam_model_backend, args.depth_slice_start, args.depth_slice_end,
         )
-        if acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024:
-            raise ValueError("Rim correction requires 1024 px images and 1024 slices")
+        if not phase_grid and (acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024):
+            raise ValueError("Rim correction requires 1024 px images and 1024 slices unless --scale-phase-overlap is enabled")
     frame_path = repo_path(args.frame_correction) if args.frame_correction is not None else None
     if frame_path:
         validate_frame_correction(
@@ -278,8 +288,9 @@ def main() -> None:
         raise ValueError("Axial correction requires complex depth without four-view calibration")
     if frame_path and acquisition.mode == "single_gabor":
         raise ValueError("Frame correction requires dual-camera phase retrieval")
-    if axial_path and acquisition.mode == "single_gabor":
-        print(f"Warning: {GABOR_MODEL_WARNING}", file=sys.stderr, flush=True)
+    domain_warning = model_domain_warning(acquisition.mode, args.scale_phase_overlap)
+    if axial_path and domain_warning:
+        print(f"Warning: {domain_warning}", file=sys.stderr, flush=True)
     if calibration:
         from src.diam.calibration import DiameterCalibration
 
@@ -442,6 +453,8 @@ def main() -> None:
         "--image-load-workers",
         str(args.detector_image_load_workers),
     ]
+    if isinstance(acquisition.optics.image_size_px, tuple) and args.detector != "yolo":
+        detector_cmd.append("--pad-to-square")
     if args.detector == "center":
         args.detector_cudnn_benchmark = False
     if not args.detector_cudnn_benchmark:
@@ -631,6 +644,8 @@ def main() -> None:
     )
     if args.recenter_on_slice:
         fused_cmd.append("--recenter-on-slice")
+    if phase_grid:
+        fused_cmd.append("--scale-phase-overlap")
     if args.phase_centroids:
         fused_cmd.append("--phase-centroids")
     if pair_path:
@@ -683,13 +698,15 @@ def main() -> None:
         "acquisition_config_sha256": artifact_fingerprint(acquisition_path)["sha256"],
         "holography_mode": acquisition.mode,
         "phase_retrieval_iterations": acquisition.effective_phase_retrieval_iterations,
-        "model_domain_warning": GABOR_MODEL_WARNING if acquisition.mode == "single_gabor" else None,
+        "model_domain_warning": domain_warning,
         "prepared_minip_dir": portable_path(image_dir, run_dir=run_dir),
         "run_dir": "run:.",
         "selected_frames": len(selected_records),
         "background_removal": background_summary,
         "device": str(args.device),
+        "phase_scaling": phase_grid.summary() if phase_grid else None,
         "optics": {
+            "image_size_px": acquisition.optics.image_size_px,
             "wavelength_um": float(acquisition.optics.wavelength_um),
             "pixel_pitch_um": float(acquisition.optics.pixel_pitch_um),
             "reconstruction_start_um": float(acquisition.optics.reconstruction_start_um),

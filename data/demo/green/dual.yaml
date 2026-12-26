@@ -1,0 +1,20 @@
+schema_version: 1
+name: green-dual
+description: Synthetic opaque disks, 532 nm, 768 x 640 px
+mode: dual_phase_retrieval
+frames:
+  primary_holograms: primary
+  minip: null
+  secondary_holograms: secondary
+optics:
+  wavelength_um: 0.532
+  pixel_pitch_um: 6.5
+  image_size_px: [768, 640]
+  reconstruction_start_um: 40300
+  slice_spacing_um: 60
+  slice_count: 512
+  phase_retrieval_distance_um: 16500
+reconstruction:
+  phase_retrieval_iterations: 3
+  fft_padding_side: auto
+  minip_slice_step: 2

@@ -195,3 +195,54 @@ def test_reconstruction_iteration_count_must_be_an_integer() -> None:
     reconstruction["phase_retrieval_iterations"] = float("nan")
     with pytest.raises(ValueError, match="must be an integer"):
         AcquisitionConfig.from_mapping(mapping)
+
+
+@pytest.mark.parametrize("size", [None, [8], [0, 2], [6, True], [8, 6.0], [8, 6, 2]])
+def test_reject_malformed_sensor_size(size):
+    mapping = dual_mapping()
+    mapping["optics"]["image_size_px"] = size
+    with pytest.raises(ValueError, match="image_size_px"):
+        AcquisitionConfig.from_mapping(mapping)
+
+
+@pytest.mark.parametrize(("size", "expected"), [(511, 767), ([768, 640], 1152), ([1600, 2048], 3072)])
+def test_sensor_dependent_fft_padding(size, expected):
+    mapping = dual_mapping()
+    mapping["optics"]["image_size_px"] = size
+    mapping["reconstruction"]["fft_padding_side"] = "auto"
+    cfg = AcquisitionConfig.from_mapping(mapping)
+    assert cfg.reconstruction.fft_padding_side == expected
+    del mapping["reconstruction"]["fft_padding_side"]
+    cfg = AcquisitionConfig.from_mapping(mapping)
+    assert cfg.reconstruction.fft_padding_side == (1536 if expected == 1152 else expected)
+
+
+@pytest.mark.parametrize(("width", "height"), [(8, 5), (5, 8)])
+def test_rectangle_uses_measured_pixels_for_retrieval_and_projection(tmp_path, width, height):
+    import torch
+
+    from holod3.reconstruction import build_propagation_setup, prepare_minip_images, wavefront_from_arrays
+
+    mapping = dual_mapping()
+    mapping["optics"]["image_size_px"] = [width, height]
+    mapping["frames"]["minip"] = None
+    path = materialize(tmp_path, mapping, stems=("1",))
+    cfg = AcquisitionConfig.load(path)
+    assert cfg.to_dict()["optics"]["image_size_px"] == [width, height]
+    assert cfg.optics.image_shape == (height, width)
+    with pytest.raises(ValueError, match="after transforms"):
+        cfg.validate_image_contracts()
+    primary = np.arange(1, width * height + 1, dtype=np.uint8).reshape(height, width)
+    secondary = np.full_like(primary, 20)
+    rec, = cfg.frame_records()
+    assert cv2.imwrite(str(rec.primary), primary)
+    assert cv2.imwrite(str(rec.secondary), secondary)
+    assert cfg.validate_image_contracts() == [rec]
+    device = torch.device("cpu")
+    setup = build_propagation_setup(cfg, device)
+    assert setup.phase_forward.shape == setup.phase_inverse.shape == (height, width)
+    field = wavefront_from_arrays(cfg, primary, secondary, setup, device)
+    assert field.shape == (8, 8)
+    np.testing.assert_allclose(field[:height, :width].abs().square(), primary, rtol=5e-7)
+    prepare_minip_images(cfg, [rec], tmp_path / "projection", device="cpu")
+    assert cv2.imread(str(tmp_path / "projection/1.png"), cv2.IMREAD_UNCHANGED).shape == (height, width)

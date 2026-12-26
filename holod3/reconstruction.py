@@ -37,7 +37,7 @@ class PropagationSetup:
 
 
 def transfer_sqrt_array(size: int, wavelength_um: float, pixel_pitch_um: float, device: torch.device) -> torch.Tensor:
-    axis = torch.arange(size, device=device, dtype=torch.float32) - (size / 2)
+    axis = torch.arange(size, device=device, dtype=torch.float32) - (size // 2)
     yy, xx = torch.meshgrid(axis, axis, indexing="ij")
     scale = float(wavelength_um) / float(size) / float(pixel_pitch_um)
     value = 1.0 - (xx * scale) ** 2 - (yy * scale) ** 2
@@ -56,7 +56,6 @@ def transfer(distance_um: float, wavelength_um: float, sqrt_part: torch.Tensor) 
 def build_propagation_setup(config: AcquisitionConfig, device: torch.device) -> PropagationSetup:
     optics = config.optics
     numerical = config.reconstruction
-    base_sqrt = transfer_sqrt_array(optics.image_size_px, optics.wavelength_um, optics.pixel_pitch_um, device)
     padded_sqrt = transfer_sqrt_array(
         numerical.fft_padding_side,
         optics.wavelength_um,
@@ -66,13 +65,23 @@ def build_propagation_setup(config: AcquisitionConfig, device: torch.device) -> 
     phase_forward = phase_inverse = None
     if config.mode == "dual_phase_retrieval":
         assert optics.phase_retrieval_distance_um is not None
+        height, width = optics.image_shape
+        if height == width:
+            base_sqrt = transfer_sqrt_array(height, optics.wavelength_um, optics.pixel_pitch_um, device)
+        else:
+            # Impose camera constraints only on measured pixels, with native frequency bins.
+            fy = torch.fft.fftshift(torch.fft.fftfreq(height, d=optics.pixel_pitch_um, device=device))
+            fx = torch.fft.fftshift(torch.fft.fftfreq(width, d=optics.pixel_pitch_um, device=device))
+            base_sqrt = 1 - optics.wavelength_um**2 * (fy[:, None].square() + fx.square())
+            if (base_sqrt < 0).any():
+                raise ValueError("The optical sampling produces evanescent frequencies")
         phase_forward = transfer(optics.phase_retrieval_distance_um, optics.wavelength_um, base_sqrt)
         phase_inverse = transfer(-optics.phase_retrieval_distance_um, optics.wavelength_um, base_sqrt)
 
     coefficients = config.load_distortion_coefficients()
 
     return PropagationSetup(
-        image_size=optics.image_size_px,
+        image_size=optics.image_side,
         padding_side=numerical.fft_padding_side,
         slice_count=optics.slice_count,
         slice_spacing_um=optics.slice_spacing_um,
@@ -198,10 +207,11 @@ def load_frame_arrays(
         config.transform_steps("primary"),
         base_dir=config.base_dir,
     )
-    if primary_np.shape != (setup.image_size, setup.image_size):
+    expected = config.optics.image_shape
+    if primary_np.shape != expected:
         raise ValueError(
             f"Primary frame {record.primary.name} has shape {primary_np.shape}; "
-            f"expected {(setup.image_size, setup.image_size)} after transforms."
+            f"expected {expected} after transforms."
         )
     if config.mode == "single_gabor":
         return primary_np, None
@@ -213,13 +223,18 @@ def load_frame_arrays(
         config.transform_steps("secondary"),
         base_dir=config.base_dir,
     )
-    if setup.distortion_coefficients is not None:
-        secondary_np = quadratic_distortion_correction(secondary_np, setup.distortion_coefficients)
-    if secondary_np.shape != (setup.image_size, setup.image_size):
+    if secondary_np.shape != expected:
         raise ValueError(
             f"Secondary frame {record.secondary.name} has shape {secondary_np.shape}; "
-            f"expected {(setup.image_size, setup.image_size)} after transforms."
+            f"expected {expected} after transforms."
         )
+    if setup.distortion_coefficients is not None:
+        height, width = expected
+        if height != width:
+            canvas = np.full((setup.image_size, setup.image_size), secondary_np.mean(), dtype=secondary_np.dtype)
+            canvas[:height, :width] = secondary_np
+            secondary_np = canvas
+        secondary_np = quadratic_distortion_correction(secondary_np, setup.distortion_coefficients)[:height, :width]
     return primary_np, secondary_np
 
 
@@ -234,17 +249,23 @@ def wavefront_from_arrays(
 
     primary = torch.from_numpy(primary_np).to(device=device, dtype=torch.float32)
     if config.mode == "single_gabor":
-        return gabor_wavefront(primary)
-    if secondary_np is None or setup.phase_forward is None or setup.phase_inverse is None:
-        raise RuntimeError("Dual-camera reconstruction is missing a secondary image or transfer.")
-    secondary = torch.from_numpy(secondary_np).to(device=device, dtype=torch.float32)
-    return phase_retrieval_wavefront(
-        primary,
-        secondary,
-        setup.phase_forward,
-        setup.phase_inverse,
-        config.reconstruction.phase_retrieval_iterations,
-    )
+        field = gabor_wavefront(primary)
+    else:
+        if secondary_np is None or setup.phase_forward is None or setup.phase_inverse is None:
+            raise RuntimeError("Dual-camera reconstruction is missing a secondary image or transfer.")
+        secondary = torch.from_numpy(secondary_np).to(device=device, dtype=torch.float32)
+        field = phase_retrieval_wavefront(
+            primary, secondary, setup.phase_forward, setup.phase_inverse,
+            config.reconstruction.phase_retrieval_iterations,
+        )
+    height, width = field.shape
+    if height == width:
+        return field
+    # Pad only after phase retrieval. The sensor origin and pixel spacing are unchanged.
+    canvas = field.new_empty((setup.image_size, setup.image_size))
+    canvas.fill_(field.mean())
+    canvas[:height, :width] = field
+    return canvas
 
 
 def mean_pad_wavefront(wavefront: torch.Tensor, side: int) -> torch.Tensor:
@@ -517,16 +538,18 @@ def prepare_minip_images(
                 else:
                     projection = interpolator.project(wavefront)
                 reconstructed += 1
-                image = projection.detach().cpu().numpy()
+                height, width = config.optics.image_shape
+                image = projection[:height, :width].detach().cpu().numpy()
                 del projection
                 if config.transform_steps("minip"):
                     from holod3.transforms import apply_transforms
 
                     image = apply_transforms(image, config.transform_steps("minip"), base_dir=config.base_dir)
-            if image.shape != (setup.image_size, setup.image_size):
+            expected = config.optics.image_shape
+            if image.shape != expected:
                 raise ValueError(
                     f"MinIP frame {record.stem!r} has shape {image.shape}; "
-                    f"expected {(setup.image_size, setup.image_size)} after transforms."
+                    f"expected {expected} after transforms."
                 )
             if pool is None:
                 save_grayscale_png(output, image)

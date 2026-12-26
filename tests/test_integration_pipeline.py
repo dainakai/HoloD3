@@ -190,3 +190,37 @@ def test_partial_camera_cache_matches_uncached_depth_after_background_removal(tm
         assert metrics["frames"] == 3 and metrics["wavefront_cache_hits"] == size // 8
         outputs.append((result.raw_detections_csv.read_bytes(), result.particles_csv.read_bytes()))
     assert outputs[0] == outputs[1]
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_scaled_phase_rectangular_measurements(tmp_path: Path) -> None:
+    """Check the complete coordinate conversion against known off-grid disk sizes and depths."""
+    from benchmarks.particles.score import associate, errors
+
+    example = ROOT / "data/demo/green"
+    source = example / "dual.yaml"
+    config = PipelineConfig.for_acquisition(source, phase_overlap=True).with_detector("center")
+    recon = config.reconstruction
+    required = (config.models.center, config.models.depth_primary, config.models.diameter, recon.axial_correction,
+                recon.focus_comparison, recon.rim_correction)
+    if any(not (ROOT / path).is_file() for path in required):
+        pytest.skip("Requires Center and the optional phase-overlap weights")
+    result = HoloD3Pipeline(config).run(
+        acquisition=source, run_dir=tmp_path / "green", limit=1, create_visualization=False,
+    )
+    summary = result.summary()
+    assert summary["optics"]["image_size_px"] == [768, 640]
+    assert summary["phase_scaling"]["coarse_planes"] == 40
+    assert summary["performance_options"]["center_image_size"] == 768
+    assert not summary["performance_options"]["fused_radial_reductions"]
+    assert "scaling" in summary["model_domain_warning"]
+    got = result.particles()
+    assert got["rim_depth_um"].between(40300, 70960).all()
+    np.testing.assert_allclose(got.depth_um, 40300 + (got.slice_refined - 1) * 60, atol=1e-3)
+    truth = pd.read_csv(example / "truth.csv")[["x_px", "y_px", "depth_um", "diameter_um"]].to_numpy()
+    pred = got[["xc", "yc", "rim_depth_um", "rim_diameter_um"]].to_numpy()
+    delta = errors(truth, pred, associate(truth, pred, 4))
+    assert len(delta) >= 58
+    assert np.mean(np.abs(delta[:, 1])) < 20
+    assert np.mean(np.abs(delta[:, 2])) < 0.5

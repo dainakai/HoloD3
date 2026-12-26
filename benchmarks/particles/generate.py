@@ -24,13 +24,14 @@ SEED, TEST_FRAMES, N, WAVE, BEAM = 81357021, 5, 1024, 0.6328, 128
 
 def sample(case, rng):
     n = case["count"]
+    width, height = case.get("shape", (N, N))
     diam = rng.uniform(*case["diameter"], n)
     z = rng.uniform(case["start"], case["start"] + (case["planes"] - 1) * case["step"], n)
     rad = diam / (2 * case["pitch"])
     pos = np.empty((n, 2))
     for i in range(n):
         for _ in range(1000):
-            p = rng.uniform(24, N - 25, 2)
+            p = rng.uniform(24, (width - 25, height - 25), 2)
             if np.all(np.linalg.norm(pos[:i] - p, axis=1) >= rad[:i] + rad[i] + 2):
                 pos[i] = p
                 break
@@ -39,13 +40,15 @@ def sample(case, rng):
     return np.column_stack((pos, z, diam))
 
 
-def render(scene, pitch, dual, rng, device):
+def render(scene, pitch, dual, rng, device, *, shape=(N, N), wavelength=WAVE, separation=33050):
     import torch
 
-    freq = torch.fft.fftfreq(2 * N, d=pitch, dtype=torch.float64, device=device)
-    q = WAVE**2 * (freq[:, None] ** 2 + freq[None, :] ** 2)
+    width, height = shape
+    side = max(width, height)
+    freq = torch.fft.fftfreq(2 * side, d=pitch, dtype=torch.float64, device=device)
+    q = wavelength**2 * (freq[:, None] ** 2 + freq[None, :] ** 2)
     # Drop the global plane-wave phase. Rationalization avoids subtracting close values.
-    phase = (-2 * np.pi / WAVE * q / (1 + torch.sqrt(1 - q))).float()
+    phase = (-2 * np.pi / wavelength * q / (1 + torch.sqrt(1 - q))).float()
     ones = torch.ones_like(phase)
 
     def propagate(field, distance):
@@ -65,8 +68,9 @@ def render(scene, pitch, dual, rng, device):
             masks += ((x + u) ** 2 + (y + v) ** 2 > r2) / 16
     masks = torch.as_tensor(masks, device=device)
     field = torch.ones_like(phase, dtype=torch.complex64)
+    left0, top0 = side - width // 2, side - height // 2
     last = order[0, 2]
-    for i, (left, top) in enumerate(centres + N // 2 - half):
+    for i, (left, top) in enumerate(centres + [left0, top0] - half):
         if i:
             field = propagate(field, last - order[i, 2])
         field[top : top + len(offsets), left : left + len(offsets)].mul_(masks[i])
@@ -74,9 +78,9 @@ def render(scene, pitch, dual, rng, device):
     primary = propagate(field, last)
     fields = {"primary": primary}
     if dual:
-        fields["secondary"] = propagate(primary, 33050)
+        fields["secondary"] = propagate(primary, separation)
     for name, wave in fields.items():
-        intensity = (wave[N // 2 : -N // 2, N // 2 : -N // 2].abs().square() * BEAM).cpu().numpy()
+        intensity = (wave[top0 : top0 + height, left0 : left0 + width].abs().square() * BEAM).cpu().numpy()
         noisy = intensity + rng.normal(size=intensity.shape) * np.sqrt(0.5 + intensity / 256)
         yield name, np.clip(np.rint(noisy), 0, 255).astype(np.uint8)
 

@@ -315,7 +315,7 @@ def optimize_model_backend(
     return trt_model, time.perf_counter() - compile_start
 
 
-def crop_start_tensors(rows: pd.DataFrame, crop_size: int, datlen: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+def crop_start_tensors(rows: pd.DataFrame, crop_size: int, datlen: int | tuple[int, int], device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     x = rows["seg_xc"].to_numpy(np.float64)
     y = rows["seg_yc"].to_numpy(np.float64)
     x0 = np.rint(x - crop_size / 2).astype(np.int64)
@@ -324,9 +324,10 @@ def crop_start_tensors(rows: pd.DataFrame, crop_size: int, datlen: int, device: 
     yy, xx = torch.meshgrid(offsets, offsets, indexing="ij")
     x_idx = torch.from_numpy(x0).to(device=device, dtype=torch.long)[:, None, None] + xx[None, :, :]
     y_idx = torch.from_numpy(y0).to(device=device, dtype=torch.long)[:, None, None] + yy[None, :, :]
-    valid = (x_idx >= 0) & (x_idx < datlen) & (y_idx >= 0) & (y_idx < datlen)
-    x_idx = x_idx.clamp_(0, datlen - 1)
-    y_idx = y_idx.clamp_(0, datlen - 1)
+    height, width = datlen if isinstance(datlen, tuple) else (datlen, datlen)
+    valid = (x_idx >= 0) & (x_idx < width) & (y_idx >= 0) & (y_idx < height)
+    x_idx = x_idx.clamp_(0, width - 1)
+    y_idx = y_idx.clamp_(0, height - 1)
     return x_idx, y_idx, valid
 
 

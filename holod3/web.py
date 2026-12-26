@@ -15,9 +15,10 @@ import numpy as np
 from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from holod3.acquisition import GABOR_MODEL_WARNING, AcquisitionConfig
+from holod3.acquisition import AcquisitionConfig
 from holod3.config import DETECTOR_WEIGHTS, PipelineConfig, repository_root, resolve_asset_path
 from holod3.detector import ParticleDetector
+from holod3.phase_grid import model_domain_warning
 from holod3.pipeline import HoloD3Pipeline
 
 MAX_DECODED_IMAGE_PIXELS = 16_777_216
@@ -225,8 +226,7 @@ def create_app(
                     job_config = job_config.with_runtime(device=device, yolo_device=device)
             except (OSError, ValueError) as error:
                 return jsonify({"error": str(error)}), 400
-            if acq.mode == "single_gabor":
-                domain_warning = GABOR_MODEL_WARNING
+            domain_warning = model_domain_warning(acq.mode, job_config.reconstruction.scale_phase_overlap)
         job_config = job_config.with_detector(backend, weights=selected.models.paths().get(backend))
         fallbacks = job_config.fallbacks
         job_config = job_config.with_fallbacks(

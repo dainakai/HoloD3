@@ -8,9 +8,9 @@ uv run holod3 fetch-models --scope production
 uv run holod3 web
 ```
 
-Open <http://127.0.0.1:7860>. The server opens with the experimental acquisition and **Phase overlap** set to **Auto**. Each job selects `phase-overlap-i56` for compatible dual-camera phase retrieval with installed weights and `portable-torch` otherwise. **On** enables the updated estimator for either mode, including single Gabor. **Off** selects `portable-torch`. Starting the server with an explicit preset pins that preset and hides this selector.
+Open <http://127.0.0.1:7860>. The server opens with the experimental acquisition and **Phase overlap** set to **Auto**. Each job selects `phase-overlap-i56` for compatible dual-camera phase retrieval with installed weights and `portable-torch` otherwise. **On** enables the estimator for either mode. Outside the reference grid it selects [experimental optical scaling](optical-scaling.md), including for rectangular images. **Off** selects `portable-torch`. Starting the server with an explicit preset pins that preset and hides this selector.
 
-The job result reports its effective preset and a warning for single Gabor. The supplied weights were trained on dual-camera data. See [model files and optical requirements](inference.md#phase-overlap-presets).
+The job result reports its effective preset and a warning for single Gabor or experimental scaling. The supplied weights were trained on dual-camera data. See [model files and optical requirements](inference.md#phase-overlap-presets).
 
 The UI has no user accounts, authentication, or path sandbox. It can read paths visible to the HoloD3 process and execute GPU work. Detector checkpoints can contain executable pickle data, so use only checkpoints you created or obtained from a trusted source. Keep the default loopback binding. Do not use `--host 0.0.0.0` on an untrusted network.
 

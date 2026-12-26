@@ -23,7 +23,25 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from holod3.config import DETECTOR_WEIGHTS, DetectionConfig, PipelineConfig
-from holod3.detector import ParticleDetector, prepare_minip
+from holod3.detector import DetectionArrays, ParticleDetector, prepare_minip
+
+
+def square_input(image: np.ndarray) -> np.ndarray:
+    """Preserve circles and the pixel origin for detectors with square inputs."""
+    h, w = image.shape[:2]
+    if h == w:
+        return image
+    side = max(h, w)
+    padded = np.full((side, side, *image.shape[2:]), image.mean(), dtype=image.dtype)
+    padded[:h, :w] = image
+    return padded
+
+
+def sensor_detections(result: DetectionArrays, h: int, w: int) -> DetectionArrays:
+    """Exclude centers in the added border. Retain the measured box for sizing."""
+    x, y = result.xywh[:, :2].T
+    keep = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+    return DetectionArrays(result.xyxy[keep], result.xywh[keep], result.scores[keep], result.classes[keep])
 
 
 def natural_key(path: str | Path) -> list[Any]:
@@ -194,6 +212,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--end-index", type=int, default=None, help="Last zero-based sorted image index, inclusive.")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--imgsz", type=int, default=1024)
+    parser.add_argument("--pad-to-square", action="store_true", help="Preserve the aspect ratio of a rectangular sensor.")
     parser.add_argument("--conf", type=float)
     parser.add_argument("--iou", type=float)
     parser.add_argument("--max-det", type=int, default=600)
@@ -350,7 +369,7 @@ def main(argv: list[str] | None = None, *, on_batch: Callable[[int], None] | Non
                 for frame, img_path, infer_img, shape in prepared:
                     chunk_items.append((frame, img_path))
                     orig_shapes.append(shape)
-                    infer_images.append(infer_img)
+                    infer_images.append(square_input(infer_img) if args.pad_to_square else infer_img)
 
                 pred_started = time.perf_counter()
                 results = detector.predict_prepared_batch(
@@ -371,6 +390,8 @@ def main(argv: list[str] | None = None, *, on_batch: Callable[[int], None] | Non
 
                 batch_rows = []
                 for (frame, img_path), result, (img_h, img_w) in zip(chunk_items, results, orig_shapes, strict=True):
+                    if args.pad_to_square and img_h != img_w:
+                        result = sensor_detections(result, img_h, img_w)
                     n_det = len(result.scores)
                     frame_counts.append(int(n_det))
                     frame_elapsed.append(per_frame_elapsed)

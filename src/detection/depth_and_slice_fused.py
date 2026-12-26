@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,8 @@ from holod3.config import (  # noqa: E402
     validate_frame_correction,
     validate_rim_correction,
 )
-from holod3.acquisition import AcquisitionConfig, FrameRecord, GABOR_MODEL_WARNING  # noqa: E402
+from holod3.acquisition import AcquisitionConfig, FrameRecord  # noqa: E402
+from holod3.phase_grid import PhaseGrid, REFERENCE_PITCH, REFERENCE_SPACING, REFERENCE_WAVELENGTH, model_domain_warning
 from holod3.reconstruction import (  # noqa: E402
     PropagationSetup,
     WavefrontCache,
@@ -76,7 +78,7 @@ from src.diam.inference import (  # noqa: E402
 )
 from src.diam.model import AreaDiameterNet, PhaseAreaDiameterNet, load_model as load_slice_model  # noqa: E402
 from src.diam.calibration import DiameterCalibration, METHOD as CALIBRATION_METHOD
-from src.detection.local_focus import LocalFocus, CROP, RADIUS
+from src.detection.local_focus import LocalFocus, CROP, RADIUS, local_phase
 from src.depth.radial import PROFILE_SIZE, load_radial_checkpoint
 from src.depth.axial import axial_features, load_axial_checkpoint
 from src.depth.pairwise import PairRanker
@@ -140,6 +142,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--depth-scorer", choices=["focus", "radial", "complex"], default="focus")
     p.add_argument("--complex-field-cache-mib", type=int, default=0, help="Field stack limit in MiB (0 streams).")
     p.add_argument("--complex-max-candidates", type=int, choices=[3, 9, 13], default=3)
+    p.add_argument("--scale-phase-overlap", action="store_true", help="Use physical optics with reference model units.")
     p.add_argument("--phase-centroids", action="store_true", help="Append phase mask centres without replacing ROI positions.")
     p.add_argument("--rim-correction", type=Path, help="Append estimates from the measured phase mask rim.")
     p.add_argument("--frame-correction", type=Path, help="Append depth and diameter estimates using all detections per image.")
@@ -220,6 +223,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument("--final-only", action="store_true", help="Write only the final particle CSV and metrics.")
     args = p.parse_args(argv)
+    if args.scale_phase_overlap and (not args.rim_correction or args.frame_correction or args.slice_end or args.slices):
+        p.error("--scale-phase-overlap requires full-range rim correction and no frame correction")
     if args.rim_correction and (not args.final_output or 0 < args.slices < 1024):
         p.error("--rim-correction requires a full sweep and --final-output")
     if args.frame_correction and (args.row_limit > 0 or not args.final_output or 0 < args.slices < 1024):
@@ -258,7 +263,7 @@ def transfer_setup_for_padlen(
             "lambda": float(acquisition.optics.wavelength_um),
             "dx": float(acquisition.optics.pixel_pitch_um),
             "dz": float(acquisition.optics.slice_spacing_um),
-            "datlen": float(acquisition.optics.image_size_px),
+            "datlen": float(acquisition.optics.image_side),
             "slices": float(slices),
         },
         coeffs=(
@@ -579,6 +584,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
     args = parse_args(argv)
     run_dir = repo_path(args.run_dir)
     acquisition = AcquisitionConfig.load(repo_path(args.acquisition_config))
+    grid = PhaseGrid(acquisition.optics) if args.scale_phase_overlap else None
     frame_record_list = acquisition.frame_records()
     frame_records_by_stem = {record.stem: record for record in frame_record_list}
     input_path = repo_path(args.input) if args.input else run_dir / "tracks_with_diameter.csv"
@@ -614,7 +620,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         validate_rim_correction(
             pair_path is not None, args.diam_model_backend, args.slice_start, args.slice_end,
         )
-        if acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024:
+        if not grid and (acquisition.optics.slice_count != 1024 or acquisition.optics.image_size_px != 1024):
             raise ValueError("Rim correction requires 1024 px images and 1024 slices")
     frame_path = repo_path(args.frame_correction) if args.frame_correction is not None else None
     if frame_path:
@@ -649,16 +655,20 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         torch.backends.cudnn.allow_tf32 = True
 
     setup, propagation, padlen = transfer_setup_for_padlen(acquisition, device, args.slices, args.padlen)
+    image_shape = acquisition.optics.image_shape
     local_focus = None
+    if grid:
+        grid.check_cache(padlen, args.complex_field_cache_mib)
     if args.local_refinement:
         local_focus = LocalFocus(
-            propagation, acquisition.optics.wavelength_um, acquisition.optics.pixel_pitch_um,
-            args.slice_block + int(use_radial), retain_fields=not args.complex_field_cache_mib,
+            replace(propagation, slice_spacing_um=grid.spacing_um) if grid else propagation,
+            acquisition.optics.wavelength_um, acquisition.optics.pixel_pitch_um,
+            args.slice_block + int(use_radial), retain_fields=not args.complex_field_cache_mib, image_shape=image_shape,
         )
         if device.type == "cuda" and args.model_backend == "torch":
             args.channels_last = True
 
-    slices = slice_values(setup, args)
+    slices = grid.planes() if grid else slice_values(setup, args)
     args.batch_size = int(args.depth_batch_size)
     radial = None
     complex_focus = None
@@ -669,9 +679,12 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         sampling = dict(
             slice_step=args.slice_step, pixel_pitch_um=acquisition.optics.pixel_pitch_um, slice_spacing_um=setup.dz_um,
         )
+        if grid:
+            # The ranker and its heads run entirely in training units, including pair features.
+            sampling.update(pixel_pitch_um=REFERENCE_PITCH, slice_spacing_um=REFERENCE_SPACING)
         if args.depth_scorer == "complex":
             depth_model, refiner, depth_info = load_complex_checkpoint(
-                depth_checkpoint, device, wavelength_um=acquisition.optics.wavelength_um, **sampling,
+                depth_checkpoint, device, wavelength_um=REFERENCE_WAVELENGTH if grid else acquisition.optics.wavelength_um, **sampling,
             )
             if axial_path:
                 axial_model = load_axial_checkpoint(
@@ -712,10 +725,12 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
     slice_model, slice_norm, slice_calibration_scale, slice_ckpt = load_slice_model(slice_weights, device)
     slice_model.eval()
     area_model = isinstance(slice_model, AreaDiameterNet)
-    if area_model and (args.crop_size != CROP or not math.isclose(acquisition.optics.pixel_pitch_um, slice_model.pitch_um)):
+    if grid and not isinstance(slice_model, PhaseAreaDiameterNet):
+        raise ValueError("Scaled phase overlap requires the phase area diameter checkpoint")
+    if area_model and (args.crop_size != CROP or (not grid and not math.isclose(acquisition.optics.pixel_pitch_um, slice_model.pitch_um))):
         raise ValueError("AreaDiameterNet requires 64 px crops at 10 um/px")
     training_pitch = training_pitch_um(slice_model, slice_norm)
-    diameter_scale = 1.0 if area_model else acquisition.optics.pixel_pitch_um / training_pitch
+    diameter_scale = acquisition.optics.pixel_pitch_um / training_pitch if grid or not area_model else 1.0
     phase_diameter = isinstance(slice_model, PhaseAreaDiameterNet)
     if args.phase_centroids and not phase_diameter:
         raise ValueError("--phase-centroids requires the phase diameter checkpoint")
@@ -812,7 +827,8 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
     roi_cropper: CudaRoiAbs2Cropper | None = None
     radial_kernels = None
     roi_kernel_compile_sec = 0.0
-    if device.type == "cuda":
+    # The optimized crop/profile kernels assume a square valid aperture.
+    if device.type == "cuda" and image_shape[0] == image_shape[1]:
         k0 = time.perf_counter()
         if args.fused_radial_reductions:
             from src.common.cuda_radial import CudaRadialReductions
@@ -832,7 +848,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
 
     best_slice = np.zeros((len(df),), dtype=np.int32)
     best_score = np.full((len(df),), -np.inf, dtype=np.float32)
-    coarse_slice = np.zeros_like(best_slice)
+    coarse_slice = np.zeros_like(best_slice, dtype=np.float64 if grid else np.int32)
     refined_slice = np.zeros(len(df), dtype=np.float64)
     before_axial = np.zeros_like(refined_slice) if axial_model is not None else None
     if pair:
@@ -964,7 +980,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
             )
             final_fallback_count += count
             if rim_values is not None:
-                append_rim_estimates(final, rim_values[selection], setup.z0_um)
+                append_rim_estimates(final, rim_values[selection], setup.z0_um, grid=grid)
             append_estimates(final)
             tables["final"] = final
         return tables
@@ -1051,22 +1067,33 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         # so this path has no second pass that needs the unmodified starting spectrum.
         compact_steps = scale_central and args.depth_inplace_propagation
         depth_steps: dict[int, tuple[torch.Tensor, bool]] = {}
+        # Each full step and the possibly fractional last step use the physical angular
+        # spectrum. A fractional power of a wrapped complex transfer would alias the phase.
+        scaled_steps = {}
+        if grid:
+            phase = local_phase(acquisition.optics.wavelength_um, acquisition.optics.pixel_pitch_um, device, side=padlen)
+            for gap in {b - a for a, b in zip(slices, slices[1:])}:
+                scaled_steps[gap] = torch.exp(1j * (gap * grid.spacing_um) * phase)
+            del phase
         for frame_i, (file_name, indices) in enumerate(groups, start=1):
             rows = df.loc[indices].reset_index(drop=True)
             frame_route_to_fallback = torch.from_numpy(router_to_fallback[indices]).to(device=device)
             nrows = len(rows)
-            diam_frame = torch.from_numpy(rows["diameter_um"].to_numpy(np.float32)).to(device=device)
+            # Only the copy consumed by the models uses reference lengths. Detector
+            # positions and widths are already pixel coordinates. CSV rows stay physical.
+            model_rows = rows.assign(diameter_um=rows["diameter_um"] / grid.xy) if grid else rows
+            diam_frame = torch.from_numpy(model_rows["diameter_um"].to_numpy(np.float32)).to(device=device)
             if roi_cropper is not None or radial_kernels is not None:
                 x0, y0 = crop_start_xy_tensors(rows, args.crop_size, device)
                 x_idx = y_idx = valid = None
             else:
-                x_idx, y_idx, valid = crop_start_tensors(rows, args.crop_size, setup.datlen, device)
+                x_idx, y_idx, valid = crop_start_tensors(rows, args.crop_size, image_shape, device)
                 x0 = y0 = None
             if local_focus:
                 if x0 is None:
                     x0, y0 = crop_start_xy_tensors(rows, args.crop_size, device)
                 if radial:
-                    radial.begin_frame(x0, y0, rows)
+                    radial.begin_frame(x0, y0, model_rows)
                 else:
                     local_focus.begin_frame(x0, y0, torch.from_numpy(small_bbox[indices]).to(device))
 
@@ -1231,9 +1258,14 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
                     score_depth_block()
 
             for zi in slices:
-                gap = int(zi - current_slice)
+                gap = zi - current_slice
                 if gap > 0:
-                    if compact_steps and radial_kernels is not None:
+                    if grid:
+                        if args.depth_inplace_propagation:
+                            freq.mul_(scaled_steps[gap])
+                        else:
+                            freq = freq * scaled_steps[gap]
+                    elif compact_steps and radial_kernels is not None:
                         radial_kernels.propagate(freq, setup.d_slice_unshifted, gap, depth_steps)
                     else:
                         step_transfer = step_cache.get(gap)
@@ -1244,7 +1276,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
                             freq.mul_(step_transfer)
                         else:
                             freq = freq * step_transfer
-                    current_slice = int(zi)
+                    current_slice = zi
                 # Only the cropped central field is consumed on this path.
                 collect_depth_crop(
                     torch.fft.ifft2(freq, norm="forward") if scale_central else reconstruction_ifft(freq), int(zi)
@@ -1271,7 +1303,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
                         dz = axial_model.predict(frame_best_crops, features)
                         before_axial[indices] = positions.cpu().numpy()
                         positions, frame_best_crops = complex_focus.refocus(
-                            frame_best_slice, include_phase=phase_diameter, shift_slices=dz / setup.dz_um, spectra=spectra,
+                            frame_best_slice, include_phase=phase_diameter, shift_slices=dz / (REFERENCE_SPACING if grid else setup.dz_um), spectra=spectra,
                         )
                     del spectra
                     candidate_rank[indices] = complex_focus.picked.cpu().numpy() + 1
@@ -1292,7 +1324,15 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
                 coarse_slice[indices] = frame_best_slice.cpu().numpy()
                 coarse_score[indices] = frame_best_score.cpu().numpy()
                 refined_slice[indices] = positions.cpu().numpy()
-                frame_best_slice = positions.round().int()
+                if grid:
+                    # Re-anchor the one-based indices at the original first plane. All
+                    # downstream output routines use the acquisition spacing and origin.
+                    coarse_slice[indices] = grid.acquisition_slices(coarse_slice[indices])
+                    refined_slice[indices] = grid.acquisition_slices(refined_slice[indices])
+                    before_axial[indices] = grid.acquisition_slices(before_axial[indices])
+                    frame_best_slice = torch.from_numpy(np.rint(refined_slice[indices]).astype(np.int32))
+                else:
+                    frame_best_slice = positions.round().int()
                 frame_best_score = local_focus.raw_score
 
             if device.type == "cuda":
@@ -1380,7 +1420,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
                 else:
                     intensity = (field.real.square() + field.imag.square()).clamp(0.0, 1.0)
                     central = intensity[offset : offset + setup.datlen, offset : offset + setup.datlen]
-                    x_idx_s, y_idx_s, valid_s = crop_start_tensors(sub, args.crop_size, setup.datlen, device)
+                    x_idx_s, y_idx_s, valid_s = crop_start_tensors(sub, args.crop_size, image_shape, device)
                     crops = centered_crops_with_mean_padding(central, x_idx_s, y_idx_s, valid_s)
 
                 if args.recenter_on_slice:
@@ -1416,6 +1456,8 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
                             slice_model, all_diam_crops[start:end], slice_norm, slice_calibration_scale,
                             phase_moments=batch_moments, rim_model=rim_model, rim_output=batch_rim,
                         )
+                        if grid:
+                            p_um, s_um, p_log, s_log = convert_diameter_pitch((p_um, s_um, p_log, s_log), diameter_scale)
                         if moments is not None:
                             moments[target_indices] = batch_moments
                         if rim_values is not None:
@@ -1503,7 +1545,7 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         "acquisition": acquisition.name,
         "acquisition_config": str(acquisition.source_path),
         "holography_mode": acquisition.mode,
-        "model_domain_warning": GABOR_MODEL_WARNING if acquisition.mode == "single_gabor" else None,
+        "model_domain_warning": model_domain_warning(acquisition.mode, args.scale_phase_overlap),
         "depth_checkpoint": depth_checkpoint_id,
         "depth_fallback_checkpoint": depth_fallback_checkpoint_id,
         "depth_router_enabled": bool(args.depth_router),
@@ -1517,7 +1559,8 @@ def main(argv: list[str] | None = None, *, wavefront_cache: WavefrontCache | Non
         "frames": int(len(groups)),
         "slices": int(len(slices)),
         "slice_start": int(slices[0]),
-        "slice_end": int(slices[-1]),
+        "slice_end": acquisition.optics.slice_count if grid else int(slices[-1]),
+        "phase_scaling": grid.summary() if grid else None,
         "slice_step": int(args.slice_step),
         "local_refinement": bool(local_focus),
         "depth_scorer": args.depth_scorer,

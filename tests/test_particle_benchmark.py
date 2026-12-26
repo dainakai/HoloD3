@@ -182,3 +182,27 @@ def test_rihvr_retains_zero_weight_component(tmp_path):
     fallback = []
     assert read_blobs(file, CASES["reference"], fallback_ids=fallback).tolist() == [[20, 16, 85200, 10, 1]]
     assert fallback == [0]
+
+
+def test_optics_study_covers_its_declared_views_and_demo_truth():
+    from benchmarks.particles.optics import EXTRA, PRESETS
+
+    data = Path("docs/benchmarks/particles/optics.csv")
+    with data.open() as f:
+        records = list(csv.DictReader(f))
+    expected = {
+        (name, mode, method, gate)
+        for name in (*EXTRA, *CASES)
+        for mode in ("single", "dual")
+        if mode == "single" or name in EXTRA or name == "reference"
+        for method in PRESETS.values()
+        for gate in GATES
+    }
+    assert len(records) == len(expected)
+    for row in records:
+        expected.remove((row["case"], row["mode"], row["preset"], float(row["gate_px"])))
+        assert int(row["tp"]) + int(row["fn"]) == int(row["truth"])
+        assert int(row["tp"]) + int(row["fp"]) == int(row["predictions"])
+    scene = sample(EXTRA["green"], np.random.default_rng([SEED, 101, 1]))
+    truth = np.loadtxt("data/demo/green/truth.csv", delimiter=",", skiprows=1)
+    np.testing.assert_allclose(scene, truth[:, 2:])

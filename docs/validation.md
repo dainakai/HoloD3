@@ -1,5 +1,15 @@
 # Validation
 
+## Other sensors and optics on main
+
+The [scaled phase study](optical-scaling.md#measured-accuracy) evaluates the Center detector with two estimators under ten combinations of optics and camera mode. The [integration test](../tests/test_integration_pipeline.py) reads a rectangular 532 nm acquisition and compares full-pipeline estimates against known simulated depths and diameters. With the optional Center and phase files installed, run
+
+```bash
+uv run pytest -q tests/test_integration_pipeline.py::test_scaled_phase_rectangular_measurements
+```
+
+The [grid tests](../tests/test_phase_scaling.py) exercise the last fractional depth step, the physical propagation phase, rim corrections, cache bounds and sensor-edge handling without checkpoints.
+
 ## Version 0.3.0
 
 The [release study summary](release-0.3.0.md) separates the detector benchmark from the depth and diameter benchmark. The merged suite passed 658 tests on an RTX 4060 Ti with all extras and local reference files installed. RF-DETR and Pydantic emitted five deprecation warnings. Reproduce the full checks with Python 3.12 and the [model files](../models/README.md).

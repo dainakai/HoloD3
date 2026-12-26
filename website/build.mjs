@@ -23,7 +23,7 @@ const copy = (from, to) => {
 };
 const sections = {
   "User guide": {
-    index: "Getting started", acquisitions: "Acquisition settings", inference: "Inference & output",
+    index: "Getting started", acquisitions: "Acquisition settings", "optical-scaling": "Other sensors & optics", inference: "Inference & output",
     integration: "Python API", "web-ui": "Web interface",
   },
   "Methods": {
@@ -73,10 +73,22 @@ const archive = "HoloD3-synthetic-v1.zip";
 if (createHash("sha256").update(readFileSync(resolve(assets, archive))).digest("hex")
     !== "42e11dbd57669112207f071f178324c6a7b9ef8c61b2a9a5794dd2924f266c8d") throw Error("Synthetic archive changed");
 for (const file of ["style.css", "app.js", "measurements.js", "reference.svg", "fine.png", "reference.png",
-                    "coarse.png", "metrics.csv", "oracle.csv", "protocol.json", archive]) {
+                    "coarse.png", "metrics.csv", "optics.csv", "oracle.csv", "protocol.json", archive]) {
   copy(resolve(assets, file), report + file);
 }
 const frame = specimen(read(resolve(assets, "measurements.js")));
+
+// The study publishes an unquoted numeric CSV with fixed case, mode and preset names.
+const [columns, ...measurements] = read(resolve(assets, "optics.csv")).trim().split(/\r?\n/).map(line => line.split(","));
+const optics = measurements.map(values => Object.fromEntries(columns.map((key, i) =>
+  [key, i < 3 ? values[i] : Number(values[i])]))).sort((a,b) => a.gate_px - b.gate_px);
+if (optics.length !== 100 || optics.some((row, i) => {
+  const original = optics[i - i % 2];
+  return row.preset !== (i % 2 ? "phase-overlap-scaled" : "portable-torch")
+    || ["case","mode","gate_px"].some(key => row[key] !== original[key])
+    || columns.slice(3).some(key => !Number.isFinite(row[key]));
+})) throw Error("Invalid optics study pairs");
+copy("optics.js", "optics.js");
 
 function header(prefix, active) {
   const link = (id, target, label) =>
@@ -161,6 +173,8 @@ ${header(prefix, "docs")}
   </nav>
   <main id="main">
     <article>${body}</article>
+    ${id === "optical-scaling" ? `<script type="application/json" id="optics-results">${JSON.stringify(optics).replaceAll("<","\\u003c")}</script>
+    <script defer src="${prefix}optics.js"></script>` : ""}
     <footer><a href="${repo}/blob/main/${relative(resolve(".."), from)}">View source on GitHub</a><a href="#main">Back to top ↑</a></footer>
   </main>
   ${id === "index" || !toc ? "" : `<nav class="toc" aria-label="On this page"><h2>On this page</h2>${toc}</nav>`}

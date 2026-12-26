@@ -93,6 +93,7 @@ def test_web_selects_phase_overlap_per_job(tmp_path, monkeypatch):
     dual = "data/demo/experimental/acquisition.yaml"
     for acquisition, option, expected in [
         (single, "auto", "portable-torch"), (single, "on", "phase-overlap-i56"),
+        ("data/demo/green/dual.yaml", "on", "phase-overlap-scaled"),
         (dual, "off", "portable-torch"),
     ]:
         response = client.post("/api/pipeline", data={
@@ -103,7 +104,7 @@ def test_web_selects_phase_overlap_per_job(tmp_path, monkeypatch):
         state = wait_for_job(client, response.get_json()["job_id"])
         assert state["status"] == "complete"
         assert state["result"]["preset"] == expected
-        assert bool(state["result"]["model_domain_warning"]) == (acquisition == single)
+        assert bool(state["result"]["model_domain_warning"]) == (acquisition == single or expected == "phase-overlap-scaled")
         config = FakePipeline.configs[-1]
         assert config.runtime.device == config.runtime.yolo_device == "cpu"
         assert config.fallbacks.depth_router == (expected == "portable-torch")

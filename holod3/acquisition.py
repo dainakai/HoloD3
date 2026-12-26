@@ -69,11 +69,31 @@ class OpticsConfig:
 
     wavelength_um: float
     pixel_pitch_um: float
-    image_size_px: int
+    image_size_px: int | tuple[int, int]
     reconstruction_start_um: float
     slice_spacing_um: float
     slice_count: int
     phase_retrieval_distance_um: float | None = None
+
+    def __post_init__(self) -> None:
+        size = self.image_size_px
+        if isinstance(size, (tuple, list)):
+            if len(size) != 2 or any(type(n) is not int or n < 1 for n in size):
+                raise ValueError("optics.image_size_px must be a side length or [width, height] in positive integers")
+            object.__setattr__(self, "image_size_px", size[0] if size[0] == size[1] else tuple(size))
+        elif type(size) is not int:
+            raise ValueError("optics.image_size_px must be an integer or [width, height]")
+
+    @property
+    def image_shape(self) -> tuple[int, int]:
+        """Native array order. The YAML pair is width first."""
+        size = self.image_size_px
+        return (size[1], size[0]) if isinstance(size, tuple) else (size, size)
+
+    @property
+    def image_side(self) -> int:
+        """Side of the square working field, distinct from the measured aperture."""
+        return max(self.image_shape)
 
 
 @dataclass(frozen=True)
@@ -193,14 +213,23 @@ class AcquisitionConfig:
                 raise ValueError(f"transforms.{role} must be a list")
             transforms[role] = tuple(TransformStep.from_value(item) for item in steps)
 
+        optics = OpticsConfig(**dict(value["optics"]))
+        settings = dict(value.get("reconstruction", {}))
+        side = optics.image_side
+        default_side = ReconstructionSettings.fft_padding_side
+        # Keep the original default when it is valid for an existing file.
+        if settings.get("fft_padding_side") == "auto" or (
+            "fft_padding_side" not in settings and (side > default_side or (default_side - side) % 2)
+        ):
+            settings["fft_padding_side"] = side + 2 * ((side + 3) // 4)
         config = cls(
             schema_version=int(value["schema_version"]),
             name=str(value["name"]),
             description=str(value["description"]),
             mode=str(value["mode"]),  # type: ignore[arg-type]
             frames=FrameSources(**dict(value["frames"])),
-            optics=OpticsConfig(**dict(value["optics"])),
-            reconstruction=ReconstructionSettings(**dict(value.get("reconstruction", {}))),
+            optics=optics,
+            reconstruction=ReconstructionSettings(**settings),
             calibration=CalibrationConfig(**dict(value.get("calibration", {}))),
             transforms=transforms,
             background_removal=BackgroundRemovalConfig.from_mapping(value.get("background_removal", {})),
@@ -281,14 +310,14 @@ class AcquisitionConfig:
         positive = {
             "optics.wavelength_um": self.optics.wavelength_um,
             "optics.pixel_pitch_um": self.optics.pixel_pitch_um,
-            "optics.image_size_px": self.optics.image_size_px,
+            "optics.image_size_px": self.optics.image_side,
             "optics.slice_spacing_um": self.optics.slice_spacing_um,
             "optics.slice_count": self.optics.slice_count,
             "reconstruction.fft_padding_side": self.reconstruction.fft_padding_side,
             "reconstruction.minip_slice_step": self.reconstruction.minip_slice_step,
         }
         integer_fields = {
-            "optics.image_size_px": self.optics.image_size_px,
+            "optics.image_size_px": self.optics.image_side,
             "optics.slice_count": self.optics.slice_count,
             "reconstruction.phase_retrieval_iterations": self.reconstruction.phase_retrieval_iterations,
             "reconstruction.fft_padding_side": self.reconstruction.fft_padding_side,
@@ -309,9 +338,9 @@ class AcquisitionConfig:
             raise ValueError("optics.phase_retrieval_distance_um must be positive when provided")
         if self.reconstruction.phase_retrieval_iterations < 0:
             raise ValueError("reconstruction.phase_retrieval_iterations must be non-negative")
-        if self.reconstruction.fft_padding_side < self.optics.image_size_px:
+        if self.reconstruction.fft_padding_side < self.optics.image_side:
             raise ValueError("reconstruction.fft_padding_side must be at least optics.image_size_px")
-        if (self.reconstruction.fft_padding_side - self.optics.image_size_px) % 2:
+        if (self.reconstruction.fft_padding_side - self.optics.image_side) % 2:
             raise ValueError("fft padding minus image size must be even for a centred crop")
 
     @staticmethod
@@ -401,7 +430,7 @@ class AcquisitionConfig:
         from holod3.transforms import apply_transforms, load_transformed_image
 
         selected = records if records is not None else self.frame_records()
-        expected = (self.optics.image_size_px, self.optics.image_size_px)
+        expected = self.optics.image_shape
         sensor_shapes: dict[str, tuple[int, int]] = {}
         for record in selected:
             for role, path in (
@@ -462,6 +491,8 @@ class AcquisitionConfig:
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
         value.pop("source_path", None)
+        if isinstance(self.optics.image_size_px, tuple):
+            value["optics"]["image_size_px"] = list(self.optics.image_size_px)
         value["transforms"] = {
             role: [asdict(step) for step in steps]
             for role, steps in self.transforms.items()

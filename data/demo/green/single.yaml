@@ -1,0 +1,19 @@
+schema_version: 1
+name: green-single
+description: Synthetic opaque disks, 532 nm, 768 x 640 px
+mode: single_gabor
+frames:
+  primary_holograms: primary
+  minip: null
+optics:
+  wavelength_um: 0.532
+  pixel_pitch_um: 6.5
+  image_size_px: [768, 640]
+  reconstruction_start_um: 40300
+  slice_spacing_um: 60
+  slice_count: 512
+  phase_retrieval_distance_um: null
+reconstruction:
+  phase_retrieval_iterations: 0
+  fft_padding_side: auto
+  minip_slice_step: 2

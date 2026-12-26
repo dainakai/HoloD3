@@ -109,6 +109,8 @@ def check_sampling(config: AcquisitionConfig) -> int:
     ):
         raise ValueError("MinIP interpolation requires step 2, 0.6328 um wavelength, 10 um pixels and 100 um spacing")
     side = settings.fft_padding_side
+    if isinstance(optics.image_size_px, tuple):
+        raise ValueError("Use direct MinIP for rectangular images")
     if side % 2 or not (1 <= optics.image_size_px <= side <= math.isqrt(2**31 - 1)):
         raise ValueError("MinIP interpolation requires an even padded side within CUDA indexing limits")
     planes = len(range(0, optics.slice_count, settings.minip_slice_step))

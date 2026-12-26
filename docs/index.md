@@ -24,6 +24,8 @@ Open `runs/demo/particles_3d.html` to inspect the reconstruction. The numeric me
 
 Start with [acquisition configuration](acquisitions.md). Enter the effective pixel pitch in the object plane, the wavelength and the reconstruction range. Check the [inference settings](inference.md) before processing a sequence. The [Python API](integration.md) and [Web UI](web-ui.md) share this pipeline.
 
+For a rectangular sensor use `image_size_px: [width, height]`. The [other sensors and optics guide](optical-scaling.md) includes a 532 nm example and measured errors for six optical setups. Use `--phase-overlap` to try the scaled estimator outside the reference grid.
+
 | Quantity | CSV columns | Interpretation |
 | --- | --- | --- |
 | Lateral position | `x_um`, `y_um` | Position in the image plane |

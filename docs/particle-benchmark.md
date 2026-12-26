@@ -6,6 +6,8 @@ How often does a detector find the right particle, and how accurately does the r
 
 The three release labels show their original outputs. **Main** denotes [commit 9b37f0f](https://github.com/dainakai/HoloD3/commit/9b37f0f7f0149eedccf147c7a65d6f398a5d14a3), which converts learned diameters to the acquisition pitch before choosing a fallback. The [pitch comparison](#sampling-and-diameter) reports fresh runs with each detector.
 
+A [separate optical scaling study](optical-scaling.md#measured-accuracy) compares the new optional estimator with the original Torch model on the same scenes and three additional 532 nm geometries. It includes rectangular sensors. The historical results here are unchanged.
+
 ## What changed on the reference grid?
 
 At a four-pixel gate (40 µm), changing from v0.2.2 to v0.3.0 while keeping the original YOLO and Torch estimator gave the same rounded F1, depth MAE and diameter MAE. Two other comparisons isolate the main changes.

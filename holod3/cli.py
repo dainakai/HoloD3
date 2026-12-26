@@ -42,7 +42,7 @@ def _inference_options(parser: argparse.ArgumentParser) -> None:
     options.add_argument("--preset", help="Explicit preset or inference YAML. Default: auto by acquisition.")
     options.add_argument(
         "--phase-overlap", action=argparse.BooleanOptionalAction, default=None,
-        help="Enable phase-overlap-i56 (also for single Gabor), or disable it. Auto enables it for phase retrieval.",
+        help="Enable phase overlap, including experimental optical scaling outside the reference grid, or disable it. Auto uses only compatible dual-camera data.",
     )
 
 

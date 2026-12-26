@@ -6,6 +6,8 @@ The packaged checkpoints perform per-frame particle detection, axial focus selec
 
 The [algorithm guide](algorithms.md) explains model inputs, selection rules and output units. The [multi-geometry benchmark](particle-benchmark.md) measures sensitivity to sampling, sensor count and detector choice. The single-view tests compare off-grid diameter bias before and after pitch conversion.
 
+The optional [scaled phase-overlap study](optical-scaling.md#measured-accuracy) tests the same weights at two wavelengths and multiple pixel pitches, including rectangular sensors. Those results describe synthetic opaque disks. Validate bias, tail errors and detection coverage on measured targets before using a new instrument.
+
 ## Artifacts
 
 | Role | File | SHA-256 |
@@ -62,8 +64,8 @@ The experimental [PhaseAreaDiameterNet](radial-depth.md#phase-aware-particle-dia
 ## Domain and limitations
 
 - Training and regression evaluation use 10 µm pixel scaling, 100 µm axial spacing, 64×64 particle crops, and dual-camera phase-retrieved wavefronts.
-- Acquisition YAML can represent other optics, but changing physical sampling creates a model-domain shift unless checkpoints are retrained or calibrated.
-- Single-hologram Gabor reconstruction is implemented; packaged depth and diameter weights were not trained or validated on Gabor crops.
+- Changing physical sampling can shift the model inputs. The [scaled phase estimator](optical-scaling.md) compensates for pitch and defocus scales. Check it on independent targets from your instrument.
+- The packaged depth and diameter weights were trained on dual-camera data. Evidence for single Gabor transfer comes from simulations. Accuracy on real single-camera data remains unverified.
 - The synthetic benchmark is held out from training manifests but belongs to the same simulator family.
 - The included experimental demo has no independent particle-level physical 3D truth.
 - Very dense, overlapping, clipped, saturated, poorly background-corrected, or out-of-range particles may fail detection or bias ROI and learned estimates.

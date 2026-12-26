@@ -24,10 +24,10 @@ Without a pinned preset, `infer`, `demo`, the Web UI and `HoloD3Pipeline()` sele
 | Setting | Dual-camera phase retrieval with positive iterations | Single Gabor |
 |---|---|---|
 | Auto (omit flags) | `phase-overlap-i56` if supported and installed | Original models |
-| `--phase-overlap` | `phase-overlap-i56` | `phase-overlap-i56` with zero initial phase |
+| `--phase-overlap` | `phase-overlap-i56` on the reference grid, scaled elsewhere | Same choice with zero initial phase |
 | `--no-phase-overlap` | Original models | Original models |
 
-The original preset is `production` for `infer` and Python, and `portable-torch` for `demo` and Web. Zero phase-retrieval iterations keep the original preset in Auto. Auto warns and uses the original preset if the dual-camera grid is unsupported or experimental weights are missing. Explicit On fails in those cases. Use `--preset NAME` or a YAML path to pin a configuration instead of using a switch. Existing custom depth and diameter weight overrides, explicit TensorRT selection, strict backend, CUDA graphs or depth routing keep the original models under Auto.
+The original preset is `production` for `infer` and Python, and `portable-torch` for `demo` and Web. Zero phase-retrieval iterations keep the original preset in Auto. Auto warns and uses the original preset if the dual-camera grid is unsupported or experimental weights are missing. Explicit On uses [optical scaling](optical-scaling.md) for other grids and requires the selected weights. Use `--preset NAME` or a YAML path to pin a configuration instead of using a switch. Existing custom depth and diameter weight overrides, explicit TensorRT selection, strict backend, CUDA graphs or depth routing keep the original models under Auto.
 
 ```bash
 uv run holod3 config --acquisition data/demo/experimental/acquisition.yaml
@@ -55,7 +55,7 @@ Two optional estimators preserve the original particle columns. [Rim correction]
 
 ### Phase-overlap presets
 
-All three presets accept YOLO26-L (default), Center or RF-DETR via `--detector`. They require five separately supplied files in `models/experimental/phase-overlap/`. The production download omits these five files.
+All four presets accept YOLO26-L (default), Center or RF-DETR via `--detector`. They require five separately supplied files in `models/experimental/phase-overlap/`. The production download omits these five files.
 
 - `complex-mixed16.pt` and `axial-mixed16.pt` rank and refine depth.
 - `area-phase.pt` estimates particle area.
@@ -64,15 +64,16 @@ All three presets accept YOLO26-L (default), Center or RF-DETR via `--detector`.
 
 Run `holod3 verify --phase-overlap --detector center` to check all five files together with the Center checkpoint. Substitute `yolo` or `rfdetr` for the corresponding detector. The [reference manifest](../models/production/manifest.json) records sizes and SHA-256 digests. Inference checks the selected reference paths by default and records the actual files used. The optional quality scorer was fitted with the reference YOLO detector and requires matching model fingerprints.
 
-Auto and the On switch choose a device automatically and use Torch and pandas when the optional CUDA kernels and Polars are unavailable. For the explicitly named phase-overlap presets, install the GPU and CSV extras with `uv sync --frozen --extra gpu --extra csv`.
+Auto and the On switch choose a device automatically and use Torch and pandas when the optional CUDA kernels and Polars are unavailable. The scaled preset follows the same runtime policy. For the three original named phase-overlap presets, install the GPU and CSV extras with `uv sync --frozen --extra gpu --extra csv`.
 
 | Preset | MinIP from camera images |
 |---|---|
 | `phase-overlap` | Direct reconstruction |
 | `phase-overlap-i32` | Request 32-tap interpolation |
 | `phase-overlap-i56` | Request 56-tap interpolation |
+| `phase-overlap-scaled` | Direct reconstruction with [scaled model coordinates](optical-scaling.md) |
 
-All three read supplied MinIP images when present. To test reconstruction, set `frames.minip: null` in either acquisition mode. Check `projection_method` and `interpolation_fallback` in the first step of `pipeline_summary.json`. The demo has supplied projections, so it exercises the estimator but does not measure reconstruction speed.
+All four read supplied MinIP images when present. To test reconstruction, set `frames.minip: null` in either acquisition mode. Check `projection_method` and `interpolation_fallback` in the first step of `pipeline_summary.json`. The demo has supplied projections, so it exercises the estimator but does not measure reconstruction speed.
 
 ```bash
 uv run holod3 config --preset phase-overlap-i56
@@ -80,9 +81,9 @@ uv run holod3 demo --preset phase-overlap --limit 1 --run-dir runs/phase-demo
 uv run holod3 infer --preset phase-overlap-i56 --acquisition path/to/acquisition.yaml --run-dir runs/phase-raw
 ```
 
-Both modes require 1,024 × 1,024 pixels, 10 µm per pixel, a wavelength of 0.6328 µm and 1,024 planes spaced 100 µm apart. The dual-camera reference uses a 33,050 µm camera separation and starts at 80,200 µm. [Single Gabor](acquisitions.md#single-hologram-inline-gabor-mode) uses one image, starts with zero phase and skips phase retrieval. Its measurements use the same dual-camera-trained models. The summary records a `model_domain_warning` because accuracy on real single-camera data is unvalidated.
+The three original phase-overlap presets require 1,024 × 1,024 pixels, 10 µm per pixel, a wavelength of 0.6328 µm and 1,024 planes spaced 100 µm apart. The dual-camera reference uses a 33,050 µm camera separation and starts at 80,200 µm. [Single Gabor](acquisitions.md#single-hologram-inline-gabor-mode) uses one image, starts with zero phase and skips phase retrieval. Its measurements use the same dual-camera-trained models. The summary records a `model_domain_warning` because accuracy on real single-camera data is unvalidated.
 
-An explicitly named preset uses PyTorch on the first visible CUDA device. For a CPU test, use `phase-overlap` with `--device cpu --yolo-device cpu` and install the CSV extra.
+An explicitly named reference-grid phase preset uses PyTorch on the first visible CUDA device. For a CPU test, use `phase-overlap` with `--device cpu --yolo-device cpu` and install the CSV extra.
 
 Use `rim_z_um` for distance from the first plane, `rim_depth_um` for depth including the start distance and `rim_diameter_um` for diameter. The earlier columns are preserved. See [rim correction](radial-depth.md#optional-estimates-at-the-particle-rim) for the application mask and limits. Compare runs using the same projection inputs. Changing the projection can also change which particles are detected.
 
@@ -280,7 +281,7 @@ The main stable columns are:
 
 ### Diameter units
 
-For the intensity regressor, let `r = pixel_pitch_um / training_pixel_pitch_um`. Inference multiplies the calibrated diameter and its uncertainty by `r`, adds `ln(r)` to the predicted log diameter and preserves the log uncertainty. The large-particle rule then compares the converted diameter with the physical box size. The initial contrast measurement already uses the acquisition pitch. The area and phase heads stay on their required 10 µm/px grid.
+For the intensity regressor, let `r = pixel_pitch_um / training_pixel_pitch_um`. Inference multiplies the calibrated diameter and its uncertainty by `r`, adds `ln(r)` to the predicted log diameter and preserves the log uncertainty. The large-particle rule then compares the converted diameter with the physical box size. The initial contrast measurement already uses the acquisition pitch. The standalone area head uses its 10 µm/px grid. The scaled phase preset also converts the phase area prediction and rim increments to acquisition units.
 
 At 5 µm/px, a prediction of 80 µm with uncertainty 4 µm on the packaged model's 10 µm/px grid yields 40 µm and 2 µm. Use the CSV values directly. The fused metrics file records `diameter_training_pixel_pitch_um` and `diameter_pitch_scale`. Older checkpoints without pitch metadata assume 10 µm/px. See [training a custom regressor](training.md#diameter-model).
 
